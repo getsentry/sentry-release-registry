@@ -434,6 +434,32 @@ def set_cache_enabled(app, enable: bool):
     app.config["CACHE_ENABLED"] = enable
 
 
+# sentry-cli v4 renamed its binaries from sentry-cli-<Platform>-<arch> to
+# sentry-<platform>-<arch> and uses Node's arch names. Old install scripts
+# still ask for package=sentry-cli with the v3 arch names, so map those onto
+# the v4 file names when nothing matches the request as is. v4 has no macOS
+# universal build, and its x64 build runs on Apple Silicon through Rosetta.
+LEGACY_PACKAGE_ALIASES = {"sentry-cli": "sentry"}
+LEGACY_ARCH_ALIASES = {
+    "x86-64": "x64",
+    "amd64": "x64",
+    "aarch64": "arm64",
+    "universal": "x64",
+}
+
+
+def find_legacy_download_url(
+    app_info: dict[str, object], package: str, arch: str, platform: str
+) -> Optional[str]:
+    alias = LEGACY_PACKAGE_ALIASES.get(package.replace("_", "-").lower())
+    if alias is None:
+        return None
+    arch = arch.replace("_", "-").lower()
+    return find_download_url(
+        app_info, alias, LEGACY_ARCH_ALIASES.get(arch, arch), platform
+    )
+
+
 def find_download_url(app_info, package, arch, platform):
     package = package.replace("_", "-").lower().split("-")
     for url in app_info["file_urls"].values():
@@ -578,7 +604,9 @@ def get_app_version(app_id, version):
         arch = request.args["arch"]
         platform = request.args["platform"]
         package = request.args["package"]
-        url = find_download_url(app_info, package, arch, platform)
+        url = find_download_url(
+            app_info, package, arch, platform
+        ) or find_legacy_download_url(app_info, package, arch, platform)
         if url is None:
             abort(404)
         checksums = get_url_checksums(app_info, url)
