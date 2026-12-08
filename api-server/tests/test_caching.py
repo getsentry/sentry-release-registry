@@ -42,3 +42,15 @@ def test_caching_all_sdks(client_with_caching):
 
     assert data1 == data2
     assert data1['sentry.python']['canonical'] == 'pypi:sentry-sdk'
+
+
+def test_caching_does_not_parse_request_body(client_with_caching):
+    # Werkzeug raises RequestEntityTooLarge when it parses a form field over
+    # its 500 KB in-memory limit.
+    response = client_with_caching.post(
+        '/apps',
+        data={'field': 'x' * 600_000},
+        content_type='multipart/form-data',
+    )
+
+    assert response.status_code == 405

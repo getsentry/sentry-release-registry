@@ -11,6 +11,7 @@ import sentry_sdk
 from cachelib import SimpleCache
 from flask import Flask, abort, jsonify, request, redirect
 from flask.json.provider import DefaultJSONProvider
+from werkzeug.exceptions import NotFound
 from semver import Version
 
 
@@ -75,6 +76,11 @@ class InvalidPathComponent(ValueError):
     pass
 
 
+# A request for an unknown package, SDK, app, or version opens a file that does
+# not exist. That is a 404, not an error to report.
+MISSING_FILE_ERRORS = (FileNotFoundError, NotADirectoryError)
+
+
 class RegistryJSONProvider(DefaultJSONProvider):
     @staticmethod
     def default(o):
@@ -97,11 +103,11 @@ class RegistryFlask(Flask):
         return response
 
 
-def validate_path_component(path):
+def validate_path_component(path: str) -> None:
     if not path:
         raise InvalidPathComponent("Invalid path")
     for item in path.split("/"):
-        if item == "." or item == ".." or not item:
+        if item == "." or item == ".." or not item or "\0" in item:
             raise InvalidPathComponent("Invalid path %s" % path)
 
 
@@ -172,8 +178,7 @@ class Registry(object):
             path = self._path("packages", registry, package, "%s.json" % version)
             with open(path) as f:
                 return PackageInfo(self, json.load(f))
-        except (IOError, OSError):
-            sentry_sdk.capture_exception()
+        except MISSING_FILE_ERRORS:
             return
 
     def get_package_versions(self, canonical):
@@ -181,6 +186,7 @@ class Registry(object):
         if ":" not in canonical:
             return
         registry, package = canonical.split(":", 1)
+        package = package.replace(":", "/")
         rv = set()
         for filename in os.listdir(self._path("packages", registry, package)):
             if filename.endswith(".json"):
@@ -250,9 +256,8 @@ class Registry(object):
             with open(self._path("sdks", sdk_id, "latest.json")) as f:
                 canonical = json.load(f)["canonical"]
                 return self.get_package(canonical, version)
-        except (IOError, OSError):
-            sentry_sdk.capture_exception()
-            pass
+        except MISSING_FILE_ERRORS:
+            return None
 
     def _read_aws_lambda_layer(self, runtime: str, filename: str):
         with open(self._path("aws-lambda-layers", runtime, filename)) as f:
@@ -349,9 +354,8 @@ class Registry(object):
         try:
             with open(self._path("apps", app_id, "%s.json" % version)) as f:
                 return json.load(f)
-        except (IOError, OSError):
-            sentry_sdk.capture_exception()
-            pass
+        except MISSING_FILE_ERRORS:
+            return None
 
     def get_marketing_slugs(self):
         with open(self._path("misc", "marketing-slugs.json")) as f:
@@ -401,7 +405,9 @@ def return_cached():
     # produced race conditions and returned empty responses
     if request.path == "/aws-lambda-layers" or request.method == "OPTIONS":
         return None
-    if not request.values:
+    # request.args, not request.values: values also parses the request body,
+    # which raises for oversized or truncated uploads.
+    if not request.args:
         response = cache.get(request.path)
         if response:
             metrics.increment("cache_hit")
@@ -422,7 +428,7 @@ def cache_response(response):
         return response
     if request.method == "OPTIONS":
         return response
-    if not request.values:
+    if not request.args:
         response.freeze()
         metrics.increment("cache_set")
         cache.set(request.path, response)
@@ -521,6 +527,11 @@ def handle_preflight():
         response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
         response.headers["Access-Control-Allow-Headers"] = "sentry-trace, baggage"
         return response
+
+
+@app.errorhandler(InvalidPathComponent)
+def handle_invalid_path(error: InvalidPathComponent) -> NotFound:
+    return NotFound()
 
 
 @app.route("/packages/<path:package>/<version>")

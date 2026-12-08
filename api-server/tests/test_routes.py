@@ -1,3 +1,5 @@
+from unittest import mock
+
 import pytest
 from flask.testing import FlaskClient
 
@@ -150,3 +152,45 @@ def test_healthcheck(client):
 
     assert response.status_code == 200
     assert response.data == b"ok\n"
+
+
+def test_route_sdk_versions_with_colon_canonical(client: FlaskClient) -> None:
+    response = client.get("/sdks/sentry.java/versions")
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["latest"]["canonical"] == "maven:io.sentry:sentry"
+    assert data["latest"]["version"] in data["versions"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/apps/sentry-cli/does-not-exist",
+        "/sdks/sentry.python/does-not-exist",
+        "/sdks/does-not-exist/latest",
+        "/packages/npm:does-not-exist/latest",
+    ],
+)
+def test_route_missing_file_not_reported(client: FlaskClient, url: str) -> None:
+    with mock.patch("sentry_sdk.capture_exception") as capture_exception:
+        response = client.get(url)
+
+    assert response.status_code == 404
+    capture_exception.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/apps/sentry-cli%00/latest",
+        "/apps/../latest",
+        "/packages/:foo/latest",
+        "/packages/npm:sentry/../../../etc/latest",
+        "/packages/npm:/etc/versions",
+    ],
+)
+def test_route_invalid_path_not_found(client: FlaskClient, url: str) -> None:
+    response = client.get(url)
+
+    assert response.status_code == 404
