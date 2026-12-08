@@ -20,6 +20,10 @@ TRUTHY_VALUES = {"1", "true", "yes"}
 # If this file is present in a subfolder in "packages", that subfolder is a namespace.
 NAMESPACE_FILE_MARKER = "__NAMESPACE__"
 
+# Only these methods read from or write to the response cache, so another
+# method's response, such as a 405, is never served for a GET.
+CACHEABLE_METHODS = {"GET", "HEAD"}
+
 
 class Metrics:
     PREFIX = os.getenv("METRICS_PREFIX", "release_registry")
@@ -403,7 +407,7 @@ def return_cached():
         return None
     # Excluding AWS Lambda layer route from caching because it
     # produced race conditions and returned empty responses
-    if request.path == "/aws-lambda-layers" or request.method == "OPTIONS":
+    if request.path == "/aws-lambda-layers" or request.method not in CACHEABLE_METHODS:
         return None
     # request.args, not request.values: values also parses the request body,
     # which raises for oversized or truncated uploads.
@@ -426,7 +430,7 @@ def cache_response(response):
         metrics.increment("cache_hit")
         response.headers["X-From-Cache"] = "1"
         return response
-    if request.method == "OPTIONS":
+    if request.method not in CACHEABLE_METHODS:
         return response
     if not request.args:
         response.freeze()

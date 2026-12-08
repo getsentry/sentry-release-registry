@@ -54,3 +54,14 @@ def test_caching_does_not_parse_request_body(client_with_caching):
     )
 
     assert response.status_code == 405
+
+
+def test_caching_ignores_other_methods(client_with_caching):
+    response = client_with_caching.post('/apps', data={'field': 'value'})
+
+    assert response.status_code == 405
+
+    response = client_with_caching.get('/apps')
+
+    assert response.status_code == 200
+    assert response.headers.get('X-From-Cache') is None
