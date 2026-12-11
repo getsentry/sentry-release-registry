@@ -11,6 +11,7 @@ import sentry_sdk
 from cachelib import SimpleCache
 from flask import Flask, abort, jsonify, request, redirect
 from flask.json.provider import DefaultJSONProvider
+from werkzeug.exceptions import NotFound
 from semver import Version
 
 
@@ -18,6 +19,10 @@ TRUTHY_VALUES = {"1", "true", "yes"}
 
 # If this file is present in a subfolder in "packages", that subfolder is a namespace.
 NAMESPACE_FILE_MARKER = "__NAMESPACE__"
+
+# Only these methods read from or write to the response cache, so another
+# method's response, such as a 405, is never served for a GET.
+CACHEABLE_METHODS = {"GET", "HEAD"}
 
 
 class Metrics:
@@ -75,6 +80,11 @@ class InvalidPathComponent(ValueError):
     pass
 
 
+# A request for an unknown package, SDK, app, or version opens a file that does
+# not exist. That is a 404, not an error to report.
+MISSING_FILE_ERRORS = (FileNotFoundError, NotADirectoryError)
+
+
 class RegistryJSONProvider(DefaultJSONProvider):
     @staticmethod
     def default(o):
@@ -97,11 +107,11 @@ class RegistryFlask(Flask):
         return response
 
 
-def validate_path_component(path):
+def validate_path_component(path: str) -> None:
     if not path:
         raise InvalidPathComponent("Invalid path")
     for item in path.split("/"):
-        if item == "." or item == ".." or not item:
+        if item == "." or item == ".." or not item or "\0" in item:
             raise InvalidPathComponent("Invalid path %s" % path)
 
 
@@ -172,8 +182,7 @@ class Registry(object):
             path = self._path("packages", registry, package, "%s.json" % version)
             with open(path) as f:
                 return PackageInfo(self, json.load(f))
-        except (IOError, OSError):
-            sentry_sdk.capture_exception()
+        except MISSING_FILE_ERRORS:
             return
 
     def get_package_versions(self, canonical):
@@ -181,6 +190,7 @@ class Registry(object):
         if ":" not in canonical:
             return
         registry, package = canonical.split(":", 1)
+        package = package.replace(":", "/")
         rv = set()
         for filename in os.listdir(self._path("packages", registry, package)):
             if filename.endswith(".json"):
@@ -250,9 +260,8 @@ class Registry(object):
             with open(self._path("sdks", sdk_id, "latest.json")) as f:
                 canonical = json.load(f)["canonical"]
                 return self.get_package(canonical, version)
-        except (IOError, OSError):
-            sentry_sdk.capture_exception()
-            pass
+        except MISSING_FILE_ERRORS:
+            return None
 
     def _read_aws_lambda_layer(self, runtime: str, filename: str):
         with open(self._path("aws-lambda-layers", runtime, filename)) as f:
@@ -349,9 +358,8 @@ class Registry(object):
         try:
             with open(self._path("apps", app_id, "%s.json" % version)) as f:
                 return json.load(f)
-        except (IOError, OSError):
-            sentry_sdk.capture_exception()
-            pass
+        except MISSING_FILE_ERRORS:
+            return None
 
     def get_marketing_slugs(self):
         with open(self._path("misc", "marketing-slugs.json")) as f:
@@ -399,9 +407,11 @@ def return_cached():
         return None
     # Excluding AWS Lambda layer route from caching because it
     # produced race conditions and returned empty responses
-    if request.path == "/aws-lambda-layers" or request.method == "OPTIONS":
+    if request.path == "/aws-lambda-layers" or request.method not in CACHEABLE_METHODS:
         return None
-    if not request.values:
+    # request.args, not request.values: values also parses the request body,
+    # which raises for oversized or truncated uploads.
+    if not request.args:
         response = cache.get(request.path)
         if response:
             metrics.increment("cache_hit")
@@ -420,9 +430,9 @@ def cache_response(response):
         metrics.increment("cache_hit")
         response.headers["X-From-Cache"] = "1"
         return response
-    if request.method == "OPTIONS":
+    if request.method not in CACHEABLE_METHODS:
         return response
-    if not request.values:
+    if not request.args:
         response.freeze()
         metrics.increment("cache_set")
         cache.set(request.path, response)
@@ -432,6 +442,32 @@ def cache_response(response):
 def set_cache_enabled(app, enable: bool):
     assert type(enable) is bool
     app.config["CACHE_ENABLED"] = enable
+
+
+# sentry-cli v4 renamed its binaries from sentry-cli-<Platform>-<arch> to
+# sentry-<platform>-<arch> and uses Node's arch names. Old install scripts
+# still ask for package=sentry-cli with the v3 arch names, so map those onto
+# the v4 file names when nothing matches the request as is. v4 has no macOS
+# universal build, and its x64 build runs on Apple Silicon through Rosetta.
+LEGACY_PACKAGE_ALIASES = {"sentry-cli": "sentry"}
+LEGACY_ARCH_ALIASES = {
+    "x86-64": "x64",
+    "amd64": "x64",
+    "aarch64": "arm64",
+    "universal": "x64",
+}
+
+
+def find_legacy_download_url(
+    app_info: dict[str, object], package: str, arch: str, platform: str
+) -> Optional[str]:
+    alias = LEGACY_PACKAGE_ALIASES.get(package.replace("_", "-").lower())
+    if alias is None:
+        return None
+    arch = arch.replace("_", "-").lower()
+    return find_download_url(
+        app_info, alias, LEGACY_ARCH_ALIASES.get(arch, arch), platform
+    )
 
 
 def find_download_url(app_info, package, arch, platform):
@@ -495,6 +531,11 @@ def handle_preflight():
         response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
         response.headers["Access-Control-Allow-Headers"] = "sentry-trace, baggage"
         return response
+
+
+@app.errorhandler(InvalidPathComponent)
+def handle_invalid_path(error: InvalidPathComponent) -> NotFound:
+    return NotFound()
 
 
 @app.route("/packages/<path:package>/<version>")
@@ -578,7 +619,9 @@ def get_app_version(app_id, version):
         arch = request.args["arch"]
         platform = request.args["platform"]
         package = request.args["package"]
-        url = find_download_url(app_info, package, arch, platform)
+        url = find_download_url(
+            app_info, package, arch, platform
+        ) or find_legacy_download_url(app_info, package, arch, platform)
         if url is None:
             abort(404)
         checksums = get_url_checksums(app_info, url)

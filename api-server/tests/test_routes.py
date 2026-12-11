@@ -1,4 +1,7 @@
+from unittest import mock
+
 import pytest
+from flask.testing import FlaskClient
 
 
 def test_caching_disabled(client):
@@ -79,6 +82,63 @@ def test_download_app(client):
     )
 
 
+@pytest.mark.parametrize(
+    ("platform", "arch", "filename"),
+    [
+        ("Linux", "x86_64", "sentry-linux-x64"),
+        ("Linux", "amd64", "sentry-linux-x64"),
+        ("Linux", "aarch64", "sentry-linux-arm64"),
+        ("linux", "arm64", "sentry-linux-arm64"),
+        ("Darwin", "x86_64", "sentry-darwin-x64"),
+        ("Darwin", "arm64", "sentry-darwin-arm64"),
+        ("Darwin", "universal", "sentry-darwin-x64"),
+        ("Windows", "x86_64", "sentry-windows-x64.exe"),
+        ("Windows", "aarch64", "sentry-windows-arm64.exe"),
+    ],
+)
+def test_download_app_legacy_package_name(
+    client: FlaskClient, platform: str, arch: str, filename: str
+) -> None:
+    response = client.get(
+        f"/apps/sentry-cli/4.1.0?response=download&platform={platform}&arch={arch}&package=sentry-cli"
+    )
+
+    assert response.status_code == 302
+    assert response.headers["digest"].startswith("sha256=")
+    assert (
+        response.headers["location"]
+        == f"https://downloads.sentry-cdn.com/sentry-cli/4.1.0/{filename}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("platform", "arch"),
+    [("Linux", "i686"), ("Linux", "armv7"), ("Windows", "i686")],
+)
+def test_download_app_legacy_package_name_no_build(
+    client: FlaskClient, platform: str, arch: str
+) -> None:
+    response = client.get(
+        f"/apps/sentry-cli/4.1.0?response=download&platform={platform}&arch={arch}&package=sentry-cli"
+    )
+
+    assert response.status_code == 404
+
+
+def test_download_app_legacy_package_name_keeps_v3_files(
+    client: FlaskClient,
+) -> None:
+    response = client.get(
+        "/apps/sentry-cli/3.8.2?response=download&platform=Linux&arch=x86_64&package=sentry-cli"
+    )
+
+    assert response.status_code == 302
+    assert (
+        response.headers["location"]
+        == "https://downloads.sentry-cdn.com/sentry-cli/3.8.2/sentry-cli-Linux-x86_64"
+    )
+
+
 def test_route_marketing_slugs(client):
     response = client.get("/marketing-slugs")
 
@@ -92,3 +152,45 @@ def test_healthcheck(client):
 
     assert response.status_code == 200
     assert response.data == b"ok\n"
+
+
+def test_route_sdk_versions_with_colon_canonical(client: FlaskClient) -> None:
+    response = client.get("/sdks/sentry.java/versions")
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["latest"]["canonical"] == "maven:io.sentry:sentry"
+    assert data["latest"]["version"] in data["versions"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/apps/sentry-cli/does-not-exist",
+        "/sdks/sentry.python/does-not-exist",
+        "/sdks/does-not-exist/latest",
+        "/packages/npm:does-not-exist/latest",
+    ],
+)
+def test_route_missing_file_not_reported(client: FlaskClient, url: str) -> None:
+    with mock.patch("sentry_sdk.capture_exception") as capture_exception:
+        response = client.get(url)
+
+    assert response.status_code == 404
+    capture_exception.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/apps/sentry-cli%00/latest",
+        "/apps/../latest",
+        "/packages/:foo/latest",
+        "/packages/npm:sentry/../../../etc/latest",
+        "/packages/npm:/etc/versions",
+    ],
+)
+def test_route_invalid_path_not_found(client: FlaskClient, url: str) -> None:
+    response = client.get(url)
+
+    assert response.status_code == 404

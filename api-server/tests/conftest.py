@@ -20,6 +20,11 @@ def client():
 
 @pytest.fixture
 def client_with_caching():
+    from apiserver import cache
+
     os.environ['FLASK_ENV'] = 'production'
+    cache.clear()
 
     yield get_client()
+
+    cache.clear()
