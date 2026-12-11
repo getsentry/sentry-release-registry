@@ -1,0 +1,223 @@
+{
+  "name": "Sentry CLI",
+  "canonical": "app:sentry-cli",
+  "version": "3.8.4",
+  "repo_url": "https://github.com/getsentry/sentry-cli",
+  "main_docs_url": "https://cli.sentry.dev",
+  "file_urls": {
+    "sentry-cli-darwin-3.8.4.tgz": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-darwin-3.8.4.tgz",
+    "sentry-cli-linux-arm-3.8.4.tgz": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-linux-arm-3.8.4.tgz",
+    "sentry-cli-linux-arm64-3.8.4.tgz": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-linux-arm64-3.8.4.tgz",
+    "sentry-cli-linux-i686-3.8.4.tgz": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-linux-i686-3.8.4.tgz",
+    "sentry-cli-linux-x64-3.8.4.tgz": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-linux-x64-3.8.4.tgz",
+    "sentry-cli-3.8.4.tgz": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-3.8.4.tgz",
+    "sentry-cli-Darwin-arm64": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Darwin-arm64",
+    "sentry-cli-Darwin-universal": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Darwin-universal",
+    "sentry-cli-Darwin-x86_64": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Darwin-x86_64",
+    "sentry-cli-Linux-aarch64": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Linux-aarch64",
+    "sentry-cli-Linux-armv7": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Linux-armv7",
+    "sentry-cli-Linux-i686": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Linux-i686",
+    "sentry-cli-Linux-x86_64": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Linux-x86_64",
+    "sentry-cli-Windows-aarch64.exe": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Windows-aarch64.exe",
+    "sentry-cli-Windows-i686.exe": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Windows-i686.exe",
+    "sentry-cli-Windows-x86_64.exe": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Windows-x86_64.exe",
+    "sentry_cli-3.8.4-py3-none-macosx_10_15_x86_64.whl": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-macosx_10_15_x86_64.whl",
+    "sentry_cli-3.8.4-py3-none-macosx_11_0_arm64.whl": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-macosx_11_0_arm64.whl",
+    "sentry_cli-3.8.4-py3-none-macosx_11_0_universal2.whl": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-macosx_11_0_universal2.whl",
+    "sentry_cli-3.8.4-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_2_aarch64.whl": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_2_aarch64.whl",
+    "sentry_cli-3.8.4-py3-none-manylinux_2_17_armv7l.manylinux2014_armv7l.musllinux_1_2_armv7l.whl": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-manylinux_2_17_armv7l.manylinux2014_armv7l.musllinux_1_2_armv7l.whl",
+    "sentry_cli-3.8.4-py3-none-manylinux_2_17_i686.manylinux2014_i686.musllinux_1_2_i686.whl": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-manylinux_2_17_i686.manylinux2014_i686.musllinux_1_2_i686.whl",
+    "sentry_cli-3.8.4-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_2_x86_64.whl": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_2_x86_64.whl",
+    "sentry_cli-3.8.4-py3-none-win32.whl": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-win32.whl",
+    "sentry_cli-3.8.4-py3-none-win_amd64.whl": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-win_amd64.whl",
+    "sentry_cli-3.8.4-py3-none-win_arm64.whl": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-win_arm64.whl",
+    "sentry_cli-3.8.4.tar.gz": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4.tar.gz",
+    "sentry-cli-win32-arm64-3.8.4.tgz": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-win32-arm64-3.8.4.tgz",
+    "sentry-cli-win32-i686-3.8.4.tgz": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-win32-i686-3.8.4.tgz",
+    "sentry-cli-win32-x64-3.8.4.tgz": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-win32-x64-3.8.4.tgz"
+  },
+  "created_at": "2026-12-07T21:55:06.269Z",
+  "package_url": "https://www.npmjs.com/package/sentry",
+  "files": {
+    "sentry-cli-darwin-3.8.4.tgz": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-darwin-3.8.4.tgz",
+      "checksums": {
+        "sha256-hex": "294abce86c227aaf88a2daf277d067a94d0ad49997db6c41f2eb5fd2688cc235"
+      }
+    },
+    "sentry-cli-linux-arm-3.8.4.tgz": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-linux-arm-3.8.4.tgz",
+      "checksums": {
+        "sha256-hex": "d0fed80a7f8c136c30bb9072bdd902583bc9f4d673ddab5978397b45bd596fd6"
+      }
+    },
+    "sentry-cli-linux-arm64-3.8.4.tgz": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-linux-arm64-3.8.4.tgz",
+      "checksums": {
+        "sha256-hex": "985677b357cd1248ef4f6b7ad11b8d7348f372d4aa8e13f1cf09544197b7b75a"
+      }
+    },
+    "sentry-cli-linux-i686-3.8.4.tgz": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-linux-i686-3.8.4.tgz",
+      "checksums": {
+        "sha256-hex": "e017902044ce91c8a59c9000c58ca03c17d9c34f71d1346c7efdef86e5f933fd"
+      }
+    },
+    "sentry-cli-linux-x64-3.8.4.tgz": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-linux-x64-3.8.4.tgz",
+      "checksums": {
+        "sha256-hex": "f5e6709a130b0933b82cfef0dd4728c94f957b6be1ed5374ae3cceb854d11d4c"
+      }
+    },
+    "sentry-cli-3.8.4.tgz": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-3.8.4.tgz",
+      "checksums": {
+        "sha256-hex": "2540c448144e4f07dec54b982f5627379ac3c64f960fccc4f2bb46723c177e02"
+      }
+    },
+    "sentry-cli-Darwin-arm64": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Darwin-arm64",
+      "checksums": {
+        "sha256-hex": "fb14923cff95ee5192459e56169b1278bcea575817702b549d3f9c34c25e09f4"
+      }
+    },
+    "sentry-cli-Darwin-universal": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Darwin-universal",
+      "checksums": {
+        "sha256-hex": "b13d1efc827ba06b202e539c44e3ba3633b9b3f028e415de3392f320225ed91b"
+      }
+    },
+    "sentry-cli-Darwin-x86_64": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Darwin-x86_64",
+      "checksums": {
+        "sha256-hex": "11689b71943f38ea669d53b539a6ce863eff21605e52243deca164893c04ed75"
+      }
+    },
+    "sentry-cli-Linux-aarch64": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Linux-aarch64",
+      "checksums": {
+        "sha256-hex": "9a0f5ac9a5366e7d96ba96c5bcc9af77d5680f54ebda6cf97cf130947de4e10b"
+      }
+    },
+    "sentry-cli-Linux-armv7": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Linux-armv7",
+      "checksums": {
+        "sha256-hex": "c73bb2c9207d38d1681491574369671ff675eed74192a76408a49d2f382338c0"
+      }
+    },
+    "sentry-cli-Linux-i686": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Linux-i686",
+      "checksums": {
+        "sha256-hex": "e33b581bf2d008fa55fb8f771ba9810365dd67d498979a96f29fce3eada7c59f"
+      }
+    },
+    "sentry-cli-Linux-x86_64": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Linux-x86_64",
+      "checksums": {
+        "sha256-hex": "a5adb21837465fad4ac0b12648d2f8b82456cd55f2a80c293f6a342ee8b51374"
+      }
+    },
+    "sentry-cli-Windows-aarch64.exe": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Windows-aarch64.exe",
+      "checksums": {
+        "sha256-hex": "41456596d07026ffa860d64b0506317c82ed3d4cfbe36954dfb6a19dbce97b42"
+      }
+    },
+    "sentry-cli-Windows-i686.exe": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Windows-i686.exe",
+      "checksums": {
+        "sha256-hex": "7798e1bb9d9e105203869a536c2c0db3fc98df02d0bf3c5fff9db522e2c49fe8"
+      }
+    },
+    "sentry-cli-Windows-x86_64.exe": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-Windows-x86_64.exe",
+      "checksums": {
+        "sha256-hex": "62b1b0a551cdc2d44f02f51c29811e6e00e38978b862a6e050cf3a025fddee73"
+      }
+    },
+    "sentry_cli-3.8.4-py3-none-macosx_10_15_x86_64.whl": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-macosx_10_15_x86_64.whl",
+      "checksums": {
+        "sha256-hex": "00be1bf1dd7f344f2eddbc66592f588df19f4f0b5b5f0f09d2b6931c31692b7a"
+      }
+    },
+    "sentry_cli-3.8.4-py3-none-macosx_11_0_arm64.whl": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-macosx_11_0_arm64.whl",
+      "checksums": {
+        "sha256-hex": "1534239b3f221d2a37c8daff2acce2fb8a746ee38887305653249d341b33bfe6"
+      }
+    },
+    "sentry_cli-3.8.4-py3-none-macosx_11_0_universal2.whl": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-macosx_11_0_universal2.whl",
+      "checksums": {
+        "sha256-hex": "beb1239c543457f14331a282793ede6576b4eefdc2c6662876b36cbf5f889164"
+      }
+    },
+    "sentry_cli-3.8.4-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_2_aarch64.whl": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_2_aarch64.whl",
+      "checksums": {
+        "sha256-hex": "160da300e46157b7ca859db169d11b1db8503e2cd0c171beae2a697acd77bbe7"
+      }
+    },
+    "sentry_cli-3.8.4-py3-none-manylinux_2_17_armv7l.manylinux2014_armv7l.musllinux_1_2_armv7l.whl": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-manylinux_2_17_armv7l.manylinux2014_armv7l.musllinux_1_2_armv7l.whl",
+      "checksums": {
+        "sha256-hex": "c1b760e38f3a7f06c71e2f5ad1f856dcb35ab83fb70c7ca749e483499e7e16be"
+      }
+    },
+    "sentry_cli-3.8.4-py3-none-manylinux_2_17_i686.manylinux2014_i686.musllinux_1_2_i686.whl": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-manylinux_2_17_i686.manylinux2014_i686.musllinux_1_2_i686.whl",
+      "checksums": {
+        "sha256-hex": "8117779984f4c27dd541affafce48995164b0821546ee7aa2a0a21d081c585dc"
+      }
+    },
+    "sentry_cli-3.8.4-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_2_x86_64.whl": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_2_x86_64.whl",
+      "checksums": {
+        "sha256-hex": "9fff3b7adcf4864e8363fc4a17681a6917f629aef5f48c683cf291cb96c6edb8"
+      }
+    },
+    "sentry_cli-3.8.4-py3-none-win32.whl": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-win32.whl",
+      "checksums": {
+        "sha256-hex": "017b48e3b4ec00b4365d65a15638147c6786607597d90869b1eb8ec255a33f00"
+      }
+    },
+    "sentry_cli-3.8.4-py3-none-win_amd64.whl": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-win_amd64.whl",
+      "checksums": {
+        "sha256-hex": "141198baba7dbb33ffddd81e2134e7579cb2a04f8b98d75edd9ad8e830ee90c4"
+      }
+    },
+    "sentry_cli-3.8.4-py3-none-win_arm64.whl": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4-py3-none-win_arm64.whl",
+      "checksums": {
+        "sha256-hex": "5894f75b89d4b07b24f599c8fa55d8aee3991b1ff1e1823b90eef2073d9b2f8e"
+      }
+    },
+    "sentry_cli-3.8.4.tar.gz": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry_cli-3.8.4.tar.gz",
+      "checksums": {
+        "sha256-hex": "9082242b9a04bc3eae2b71c1937f37177c4edba4557f830849284df8618a0c0c"
+      }
+    },
+    "sentry-cli-win32-arm64-3.8.4.tgz": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-win32-arm64-3.8.4.tgz",
+      "checksums": {
+        "sha256-hex": "6bae8002fcf0578f6e11bbfd7f4eda29f3d2edaa017f4063405318cfbe0e7a0a"
+      }
+    },
+    "sentry-cli-win32-i686-3.8.4.tgz": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-win32-i686-3.8.4.tgz",
+      "checksums": {
+        "sha256-hex": "ea43592facb6e965b728673250e30003f83e3156afa00124fde92f71138de976"
+      }
+    },
+    "sentry-cli-win32-x64-3.8.4.tgz": {
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/3.8.4/sentry-cli-win32-x64-3.8.4.tgz",
+      "checksums": {
+        "sha256-hex": "3b5a660adb12984fc551167a13b7dd87f76cb08a2cdb6a2177c5cf5bfc8fd12a"
+      }
+    }
+  }
+}
