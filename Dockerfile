@@ -18,7 +18,8 @@ COPY . .
 ENV \
   PATH=/.venv/bin:$PATH \
   PYTHONPATH=/work/api-server \
-  FLASK_APP=apiserver
+  FLASK_APP=apiserver \
+  FLASK_ENV=production
 
 # Smoke test
 RUN ["flask", "routes"]
