@@ -1,0 +1,55 @@
+name: api-server-go
+on:
+  push:
+    branches: [master, test-me-*]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: vet and e2e tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api-server-go
+    env:
+      # Fetches the toolchain go.mod asks for if the runner's Go is older.
+      GOTOOLCHAIN: auto
+    steps:
+    - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+    - run: go version
+    - name: gofmt
+      run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+    - run: go vet ./...
+    - run: go test ./... -count=1
+    - name: data loads
+      run: REGISTRY_ROOT=.. go run . -check
+
+  parity:
+    # Until the Python server is gone: the e2e suite must pass against it
+    # too, and the Go server must answer every request like it.
+    name: parity with the Python server
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+    - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: "3.14"
+    - run: pip install -r api-server/requirements-base.txt
+    - name: e2e tests against the Python server
+      working-directory: api-server-go
+      run: E2E_PYTHON=python go test ./e2e -count=1
+    - name: compare every route
+      run: |
+        (cd api-server && FLASK_ENV=production PYTHONPATH=. \
+          python -m granian --interface wsgi --host 127.0.0.1 --port 8000 --workers 4 apiserver:app &)
+        (cd api-server-go && go build -o /tmp/api-server . && \
+          REGISTRY_ROOT=.. HOST=127.0.0.1 PORT=8001 DD_DOGSTATSD_DISABLE=1 /tmp/api-server &)
+        for port in 8000 8001; do
+          for i in $(seq 60); do curl -sf localhost:$port/healthz && break; sleep 1; done
+        done
+        cd api-server-go && go run ./cmd/paritycheck -a localhost:8000 -b localhost:8001 -root .. -concurrency 16 -max-report 200

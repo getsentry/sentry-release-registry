@@ -1,0 +1,27 @@
+GET /aws-lambda-layers/python/2.1.0-rc.1
+Status: 200
+Access-Control-Allow-Headers: sentry-trace, baggage
+Access-Control-Allow-Origin: *
+Content-Type: application/json
+
+{
+  "account_number": "943013980633",
+  "canonical": "aws-layer:python:v2.1.0-rc.1",
+  "layer_name": "SentryLayerpython",
+  "name": "AWS Lambda python Layer",
+  "regions": [
+    {
+      "layer_version": "4",
+      "region": "us-east-1",
+      "version": "4"
+    },
+    {
+      "layer_version": "4",
+      "region": "eu-west-1",
+      "version": "4"
+    }
+  ],
+  "runtime": "python",
+  "sdk_major": "2",
+  "sdk_version": "2.1.0-rc.1"
+}

@@ -1,0 +1,39 @@
+GET /apps/sentry-cli/2.0.0
+Status: 200
+Access-Control-Allow-Headers: sentry-trace, baggage
+Access-Control-Allow-Origin: *
+Content-Type: application/json
+
+{
+  "canonical": "app:sentry-cli",
+  "file_urls": {
+    "sentry-cli-Darwin-universal": "https://downloads.sentry-cdn.com/sentry-cli/2.0.0/sentry-cli-Darwin-universal",
+    "sentry-cli-Linux-aarch64": "https://downloads.sentry-cdn.com/sentry-cli/2.0.0/sentry-cli-Linux-aarch64",
+    "sentry-cli-Linux-x86_64": "https://downloads.sentry-cdn.com/sentry-cli/2.0.0/sentry-cli-Linux-x86_64",
+    "sentry-cli-Windows-i686.exe": "https://downloads.sentry-cdn.com/sentry-cli/2.0.0/sentry-cli-Windows-i686.exe",
+    "sentry-cli-Windows-x86_64.exe": "https://downloads.sentry-cdn.com/sentry-cli/2.0.0/sentry-cli-Windows-x86_64.exe"
+  },
+  "files": {
+    "sentry-cli-Linux-aarch64": {
+      "checksums": {
+        "md5": "ignored",
+        "sha512-base64": "c2hhNTEy"
+      },
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/2.0.0/sentry-cli-Linux-aarch64"
+    },
+    "sentry-cli-Linux-x86_64": {
+      "checksums": {
+        "sha256-hex": "5c7eb3072edc4901d02095155b0d1b30c003c53b25e4aa0dd21b31e510c1bde2"
+      },
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/2.0.0/sentry-cli-Linux-x86_64"
+    },
+    "sentry-cli-Windows-x86_64.exe": {
+      "checksums": {
+        "sha256-hex": "5c7eb3072edc4901d02095155b0d1b30c003c53b25e4aa0dd21b31e510c1bde2"
+      },
+      "url": "https://downloads.sentry-cdn.com/sentry-cli/2.0.0/sentry-cli-Windows-x86_64.exe"
+    }
+  },
+  "name": "Sentry CLI",
+  "version": "2.0.0"
+}

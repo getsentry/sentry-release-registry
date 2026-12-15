@@ -1,0 +1,41 @@
+GET /aws-lambda-layers/python/versions
+Status: 200
+Access-Control-Allow-Headers: sentry-trace, baggage
+Access-Control-Allow-Origin: *
+Content-Type: application/json
+
+{
+  "latest": "2.1.0",
+  "runtime": "python",
+  "version_metadata": {
+    "1.0.0": {
+      "sdk_version": "1.0.0"
+    },
+    "2.0.0": {
+      "compatible_runtimes": [
+        "python3.8",
+        "python3.9"
+      ],
+      "sdk_version": "2.0.0"
+    },
+    "2.1.0": {
+      "compatible_architectures": [
+        "x86_64",
+        "arm64"
+      ],
+      "compatible_runtimes": [
+        "python3.12"
+      ],
+      "sdk_version": "2.1.0"
+    },
+    "2.1.0-rc.1": {
+      "sdk_version": "2.1.0-rc.1"
+    }
+  },
+  "versions": [
+    "2.1.0",
+    "2.1.0-rc.1",
+    "2.0.0",
+    "1.0.0"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "python": {"type": "sdk", "target": "sentry.python"},
+  "browser": {"type": "sdk", "target": "sentry.javascript.browser"},
+  "java": {"type": "package", "target": "maven:io.sentry:sentry"},
+  "flask": {"type": "integration", "sdk": "sentry.python", "integration": "flask"},
+  "spring": {"type": "integration", "package": "maven:io.sentry:sentry", "integration": "spring"},
+  "javascript": {"type": "virtual_sdk", "target": "sentry.javascript"},
+  "gone": {"type": "sdk", "target": "sentry.does-not-exist"},
+  "unresolved": {"type": "sdk", "target": "sentry.no-latest"},
+  "createdAt": "2018-09-12T11:37:27.000Z"
+}

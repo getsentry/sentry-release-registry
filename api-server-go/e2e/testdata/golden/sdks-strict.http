@@ -1,0 +1,58 @@
+GET /sdks?strict=1
+Status: 200
+Access-Control-Allow-Headers: sentry-trace, baggage
+Access-Control-Allow-Origin: *
+Content-Type: application/json
+
+{
+  "sentry.java": {
+    "canonical": "maven:io.sentry:sentry",
+    "created_at": "2024-01-02T03:04:05.000Z",
+    "main_docs_url": "https://docs.sentry.io/",
+    "name": "Sentry Java SDK",
+    "package_url": "https://example.com/maven:io.sentry:sentry/7.0.0?a=1&b=<2>",
+    "repo_url": "https://github.com/getsentry/example",
+    "version": "7.0.0"
+  },
+  "sentry.javascript.browser": {
+    "canonical": "npm:@sentry/browser",
+    "created_at": "2024-01-02T03:04:05.000Z",
+    "main_docs_url": "https://docs.sentry.io/",
+    "name": "Sentry Browser SDK",
+    "package_url": "https://example.com/npm:@sentry/browser/1.10.0?a=1&b=<2>",
+    "repo_url": "https://github.com/getsentry/example",
+    "version": "1.10.0"
+  },
+  "sentry.python": {
+    "canonical": "pypi:sentry-sdk",
+    "categories": [
+      "server",
+      "serverless"
+    ],
+    "empty": {},
+    "empty_list": [],
+    "escapes": "tab\tnewline\nbackslash\\ slash/ quote\"",
+    "features": {
+      "crons": {
+        "availability": null
+      },
+      "errors": {
+        "availability": "GA",
+        "available-with-version": "1.0.0"
+      }
+    },
+    "flag": false,
+    "main_docs_url": "https://docs.sentry.io/platforms/python/",
+    "name": "Sentry Python SDK \u2013 \u201cquotes\u201d \u2713 \ud83d\udc0d",
+    "numbers": {
+      "exp": 1e-07,
+      "float": 1.5,
+      "int": 12345678901234567890,
+      "negative": -3,
+      "zero": 0
+    },
+    "package_url": "https://pypi.org/project/sentry-sdk/2.0.0?x=<y>&z=1",
+    "repo_url": "https://github.com/getsentry/sentry-python",
+    "version": "2.0.0"
+  }
+}
