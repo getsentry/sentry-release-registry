@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// Metrics sends counters to DogStatsD over UDP, as the Python server did
-// through the datadog package. Sends never block and errors are ignored.
+// Metrics sends counters to DogStatsD over UDP.
+// Sends never block, and errors are ignored.
 type Metrics struct {
 	prefix string
 	tags   []string

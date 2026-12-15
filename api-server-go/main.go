@@ -2,8 +2,7 @@
 //
 // Environment:
 //
-//	PORT                   port to listen on (default 8000, as granian's was;
-//	                       Cloud Run sets it)
+//	PORT                   port to listen on (default 8000; Cloud Run sets it)
 //	HOST                   address to listen on (default 0.0.0.0)
 //	REGISTRY_ROOT          checkout of this repository to serve (default .)
 //	SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE
