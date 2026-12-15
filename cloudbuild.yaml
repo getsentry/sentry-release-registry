@@ -1,15 +1,19 @@
 steps:
+  # DHI base images ship zstd layers, which Cloud Build's Docker daemon (20.10) can't pull.
+  # Build in a BuildKit container instead, and load the result back into the daemon as gzip.
   - name: 'gcr.io/cloud-builders/docker'
-    args: [
-        'build',
-        '-t', 'us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:latest',
-        '-t', 'us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:$COMMIT_SHA',
-        "--cache-from", 'us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:latest',
-        '--build-arg',
-        'BUILDKIT_INLINE_CACHE=1',
-        '.'
-      ]
-    env: [DOCKER_BUILDKIT=1]
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        docker buildx create --use --driver docker-container \
+        && docker buildx build \
+          --tag us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:latest \
+          --tag us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:$COMMIT_SHA \
+          --cache-from us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:latest \
+          --build-arg BUILDKIT_INLINE_CACHE=1 \
+          --output type=docker,compression=gzip,force-compression=true \
+          .
 
   # Only tag "latest" when on master
   - name: 'gcr.io/cloud-builders/docker'

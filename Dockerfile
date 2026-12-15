@@ -1,43 +1,31 @@
-FROM python:3.14-slim
-
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends gosu \
-  && apt-get clean \
-  && rm -rf /var/lib/apt/lists/*
+FROM us-docker.pkg.dev/sentryio/dhi-mirror/python:3.14-debian13-dev AS builder
 
 ENV PIP_NO_CACHE_DIR=off
 ENV PIP_DISABLE_PIP_VERSION_CHECK=on
 
-ENV \
-  FLASK_APP=./apiserver.py \
-  FLASK_ENV=production
+RUN python3 -m venv --without-pip /.venv
 
-ENV \
-  REGISTRY_UID=10011 \
-  REGISTRY_GID=10011
+COPY api-server/requirements-base.txt /tmp/
+RUN pip --python /.venv/bin/python3 install -r /tmp/requirements-base.txt
 
-# Create a new user and group with fixed uid/gid
-RUN groupadd --system registry --gid $REGISTRY_GID \
-  && useradd --system --gid registry --uid $REGISTRY_UID registry
+FROM us-docker.pkg.dev/sentryio/dhi-mirror/python:3.14-debian13
+
+COPY --from=builder /.venv /.venv
 
 WORKDIR /work
-
-# Copy and install the server first
-COPY api-server/requirements*.txt api-server/setup.py api-server/
-
-RUN cd api-server && pip install -e .
-
 COPY . .
 
-RUN chown -R registry:registry ./
-
-COPY ./docker-entrypoint.sh /docker-entrypoint.sh
+ENV \
+  PATH=/.venv/bin:$PATH \
+  PYTHONPATH=/work/api-server \
+  FLASK_APP=apiserver \
+  FLASK_ENV=production
 
 # Smoke test
-RUN flask --version && flask routes
+RUN ["flask", "routes"]
 
 EXPOSE 5030
 
-ENTRYPOINT ["/docker-entrypoint.sh"]
+ENTRYPOINT ["granian"]
 
-CMD [ "granian", "--interface", "wsgi", "--host", "0.0.0.0", "apiserver:app" ]
+CMD ["--interface", "wsgi", "--host", "0.0.0.0", "apiserver:app"]
