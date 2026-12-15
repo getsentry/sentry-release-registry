@@ -1,0 +1,31 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Headers: sentry-trace, baggage
+
+{
+  "aws-layer:python": {
+    "account_number": "943013980633",
+    "canonical": "aws-layer:python",
+    "compatible_architectures": [
+      "x86_64",
+      "arm64"
+    ],
+    "compatible_runtimes": [
+      "python3.12"
+    ],
+    "layer_name": "SentryLayerpython",
+    "name": "AWS Lambda python Layer",
+    "regions": [
+      {
+        "region": "us-east-1",
+        "version": "3"
+      },
+      {
+        "region": "eu-west-1",
+        "version": "3"
+      }
+    ],
+    "sdk_version": "2.1.0"
+  }
+}

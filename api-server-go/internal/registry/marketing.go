@@ -4,20 +4,23 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"path/filepath"
 	"slices"
 )
 
+// marketingSlugs reads the slugs: short names for SDKs, packages and
+// integrations, as the docs use them.
 func (r *Registry) marketingSlugs() (map[string]json.RawMessage, error) {
 	var slugs map[string]json.RawMessage
-	err := readJSON(filepath.Join(r.root, "misc", "marketing-slugs.json"), &slugs)
-	if errors.Is(err, ErrNotFound) {
-		return nil, errors.New("misc/marketing-slugs.json is missing")
+	if err := r.readJSON("misc/marketing-slugs.json", &slugs); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, errors.New("misc/marketing-slugs.json is missing")
+		}
+		return nil, err
 	}
-	return slugs, err
+	return slugs, nil
 }
 
-// MarketingSlugs returns the names of all marketing slugs, sorted.
+// MarketingSlugs returns all marketing slugs, sorted.
 func (r *Registry) MarketingSlugs() ([]string, error) {
 	slugs, err := r.marketingSlugs()
 	if err != nil {
@@ -26,68 +29,62 @@ func (r *Registry) MarketingSlugs() ([]string, error) {
 	return slices.Sorted(maps.Keys(slugs)), nil
 }
 
-// ResolvedSlug is a marketing slug's definition and the package it points
-// to, if that exists.
-type ResolvedSlug struct {
+// MarketingSlug is a slug's definition and what it resolves to.
+type MarketingSlug struct {
 	Definition json.RawMessage `json:"definition"`
-	Target     any             `json:"target"`
+	// Target is the latest version of the package the slug points to, an
+	// IntegrationTarget, or nil if the slug does not resolve.
+	Target any `json:"target"`
 }
 
-type slugTarget struct {
+// IntegrationTarget is the target of a slug for an integration.
+type IntegrationTarget struct {
 	Package     json.RawMessage `json:"package"`
-	Integration string          `json:"integration"`
+	Integration json.RawMessage `json:"integration"`
 }
 
-// MarketingSlug resolves a marketing slug. A slug points to an SDK, a
-// package, or an integration of an SDK or package.
-func (r *Registry) MarketingSlug(slug string) (*ResolvedSlug, error) {
+// MarketingSlug resolves a marketing slug.
+func (r *Registry) MarketingSlug(slug string) (*MarketingSlug, error) {
 	slugs, err := r.marketingSlugs()
 	if err != nil {
 		return nil, err
 	}
-	raw, ok := slugs[slug]
-	if !ok || string(raw) == "null" {
-		return nil, ErrNotFound
-	}
 	var def struct {
-		Type        string `json:"type"`
-		Target      string `json:"target"`
-		SDK         string `json:"sdk"`
-		Package     string `json:"package"`
-		Integration string `json:"integration"`
+		Type        string          `json:"type"`
+		Target      string          `json:"target"`
+		SDK         string          `json:"sdk"`
+		Package     string          `json:"package"`
+		Integration json.RawMessage `json:"integration"`
 	}
-	if err := json.Unmarshal(raw, &def); err != nil {
-		return nil, err
+	// The file also has entries that are not definitions, such as
+	// "createdAt". Those do not decode, or have no type.
+	raw, ok := slugs[slug]
+	if !ok || json.Unmarshal(raw, &def) != nil || def.Type == "" {
+		return nil, ErrNotFound
 	}
 
 	var pkg json.RawMessage
-	switch def.Type {
-	case "sdk":
+	switch {
+	case def.Type == "sdk":
 		pkg, err = r.SDK(def.Target, "latest")
-	case "package":
+	case def.Type == "package":
 		pkg, err = r.Package(def.Target, "latest")
-	case "integration":
-		switch {
-		case def.SDK != "":
-			pkg, err = r.SDK(def.SDK, "latest")
-		case def.Package != "":
-			pkg, err = r.Package(def.Package, "latest")
-		}
+	case def.Type == "integration" && def.SDK != "":
+		pkg, err = r.SDK(def.SDK, "latest")
+	case def.Type == "integration" && def.Package != "":
+		pkg, err = r.Package(def.Package, "latest")
 	}
-	if errors.Is(err, ErrNotFound) {
-		pkg, err = nil, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
 
-	res := &ResolvedSlug{Definition: raw}
+	resolved := &MarketingSlug{Definition: raw}
 	switch {
 	case pkg == nil:
 	case def.Type == "integration":
-		res.Target = slugTarget{Package: pkg, Integration: def.Integration}
+		resolved.Target = IntegrationTarget{Package: pkg, Integration: def.Integration}
 	default:
-		res.Target = pkg
+		resolved.Target = pkg
 	}
-	return res, nil
+	return resolved, nil
 }

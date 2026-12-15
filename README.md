@@ -16,7 +16,8 @@ to be used by at least:
 ## Layout
 
 - `api-server`: A small web service that services up the contents of this repo
-- `api-server-go`: Its replacement in Go, being migrated to (see its README)
+- `api-server-go`: Its replacement in Go, which is not deployed yet
+- `api-server-e2e`: End-to-end tests for both
 - `apps`: A registry of all binary apps and utilities we distribute
 - `bin`: Some utility scripts to maintain the files here
 - `packages`: A registry of all packages we publish that we want to collect

@@ -1,23 +1,64 @@
 package registry
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 )
 
-// sentry-cli v4 renamed its binaries from sentry-cli-<Platform>-<arch> to
-// sentry-<platform>-<arch> and uses Node's arch names. Old install scripts
-// still ask for package=sentry-cli with the v3 arch names, so those map onto
-// the v4 file names when nothing matches the request as is. v4 has no macOS
-// universal build, and its x64 build runs on Apple Silicon through Rosetta.
+// App returns a version of an app, or the version "latest".
+func (r *Registry) App(id, version string) (json.RawMessage, error) {
+	var app json.RawMessage
+	if err := r.readJSON("apps/"+id+"/"+version+".json", &app); err != nil {
+		return nil, err
+	}
+	return app, nil
+}
+
+// Apps returns the latest version of every app, keyed by app name.
+func (r *Registry) Apps() (map[string]json.RawMessage, error) {
+	ids, err := r.readDir("apps")
+	if err != nil {
+		return nil, err
+	}
+	apps := make(map[string]json.RawMessage, len(ids))
+	for _, id := range ids {
+		app, err := r.App(id, "latest")
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("app %s: %w", id, err)
+		}
+		apps[id] = app
+	}
+	return apps, nil
+}
+
+// Download is a file of an app version.
+type Download struct {
+	URL string
+	// Digest is the file's checksums as the value of a Digest header, such
+	// as "sha256=<base64>". It is empty if no checksums are known.
+	Digest string
+}
+
+// sentry-cli 4 renamed its files from sentry-cli-<Platform>-<arch> to
+// sentry-<platform>-<arch>, with Node's names for the arch. Install scripts
+// written for older versions still ask for the package "sentry-cli" with
+// the old arch names, so when nothing matches, those are translated.
+//
+// Version 4 has no universal macOS build; its x64 build runs on Apple
+// silicon through Rosetta.
 var (
-	legacyPackages = map[string]string{"sentry-cli": "sentry"}
-	legacyArches   = map[string]string{
+	renamedPackages = map[string]string{"sentry-cli": "sentry"}
+	renamedArches   = map[string]string{
 		"x86-64":    "x64",
 		"amd64":     "x64",
 		"aarch64":   "arm64",
@@ -25,93 +66,79 @@ var (
 	}
 )
 
-type appFiles struct {
-	FileURLs map[string]string `json:"file_urls"`
-	Files    map[string]struct {
-		URL       string            `json:"url"`
-		Checksums map[string]string `json:"checksums"`
-	} `json:"files"`
-}
-
-// Download is a file of an app.
-type Download struct {
-	URL string
-	// Digest is the file's checksums as a Digest header value, such as
-	// "sha256=<base64>", or empty if none are known.
-	Digest string
-}
-
-// FindDownload finds the file of an app version for a package, platform and
-// arch, ignoring case and treating "_" and "-" alike. File names have the
-// form <package>-<platform>-<arch>[.exe].
-func FindDownload(app json.RawMessage, pkg, arch, platform string) (Download, error) {
-	var files appFiles
+// FindDownload returns the file of an app version, as returned by
+// [Registry.App], that was built for a package, platform and arch.
+//
+// Files are named <package>-<platform>-<arch>, with ".exe" on Windows.
+// Case does not matter, and "_" and "-" are the same.
+func FindDownload(app json.RawMessage, pkg, platform, arch string) (*Download, error) {
+	var files struct {
+		URLs  map[string]string `json:"file_urls"`
+		Files map[string]struct {
+			URL       string            `json:"url"`
+			Checksums map[string]string `json:"checksums"`
+		} `json:"files"`
+	}
 	if err := json.Unmarshal(app, &files); err != nil {
-		return Download{}, err
+		return nil, err
 	}
-	url, ok := files.find(pkg, arch, platform)
+
+	pkg, platform, arch = normalize(pkg), strings.ToLower(platform), normalize(arch)
+	find := func(pkg, arch string) (string, bool) {
+		// Sorted, so that the same file wins if several match.
+		for _, name := range slices.Sorted(maps.Keys(files.URLs)) {
+			url := files.URLs[name]
+			file := strings.ToLower(url[strings.LastIndex(url, "/")+1:])
+			parts := strings.Split(strings.TrimSuffix(file, ".exe"), "-")
+			if n := len(parts); n > 2 &&
+				strings.Join(parts[:n-2], "-") == pkg &&
+				parts[n-2] == platform &&
+				normalize(parts[n-1]) == arch {
+				return url, true
+			}
+		}
+		return "", false
+	}
+
+	url, ok := find(pkg, arch)
+	if renamed, isRenamed := renamedPackages[pkg]; !ok && isRenamed {
+		url, ok = find(renamed, cmp.Or(renamedArches[arch], arch))
+	}
 	if !ok {
-		alias, isLegacy := legacyPackages[normalize(pkg)]
-		if !isLegacy {
-			return Download{}, ErrNotFound
-		}
-		arch = normalize(arch)
-		if a, ok := legacyArches[arch]; ok {
-			arch = a
-		}
-		if url, ok = files.find(alias, arch, platform); !ok {
-			return Download{}, ErrNotFound
+		return nil, ErrNotFound
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(files.Files)) {
+		if file := files.Files[name]; file.URL == url {
+			digest, err := digestHeader(file.Checksums)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", url, err)
+			}
+			return &Download{URL: url, Digest: digest}, nil
 		}
 	}
-	digest, err := files.digest(url)
-	return Download{URL: url, Digest: digest}, err
+	return &Download{URL: url}, nil
 }
 
 func normalize(s string) string {
 	return strings.ToLower(strings.ReplaceAll(s, "_", "-"))
 }
 
-func (f appFiles) find(pkg, arch, platform string) (string, bool) {
-	wantPackage := normalize(pkg)
-	wantArch := normalize(arch)
-	wantPlatform := strings.ToLower(platform)
-	for _, key := range slices.Sorted(maps.Keys(f.FileURLs)) {
-		url := f.FileURLs[key]
-		name := strings.ToLower(url[strings.LastIndex(url, "/")+1:])
-		parts := strings.Split(strings.TrimSuffix(name, ".exe"), "-")
-		n := len(parts)
-		if n > 2 &&
-			strings.Join(parts[:n-2], "-") == wantPackage &&
-			parts[n-2] == wantPlatform &&
-			normalize(parts[n-1]) == wantArch {
-			return url, true
-		}
-	}
-	return "", false
-}
-
-// digest builds a Digest header value from a file's checksums, which are
-// listed as "<algo>-hex" or "<algo>-base64".
-func (f appFiles) digest(url string) (string, error) {
-	for _, key := range slices.Sorted(maps.Keys(f.Files)) {
-		file := f.Files[key]
-		if file.URL != url {
-			continue
-		}
-		var parts []string
-		for _, algo := range slices.Sorted(maps.Keys(file.Checksums)) {
-			value := file.Checksums[algo]
-			if name, ok := strings.CutSuffix(algo, "-hex"); ok {
-				raw, err := hex.DecodeString(value)
-				if err != nil {
-					return "", fmt.Errorf("checksum %s of %s: %w", algo, url, err)
-				}
-				parts = append(parts, name+"="+base64.StdEncoding.EncodeToString(raw))
-			} else if name, ok := strings.CutSuffix(algo, "-base64"); ok {
-				parts = append(parts, name+"="+value)
+// digestHeader formats checksums, which are keyed "<algorithm>-hex" or
+// "<algorithm>-base64", as "<algorithm>=<base64>,...".
+func digestHeader(checksums map[string]string) (string, error) {
+	var digests []string
+	for _, key := range slices.Sorted(maps.Keys(checksums)) {
+		value := checksums[key]
+		if algorithm, ok := strings.CutSuffix(key, "-hex"); ok {
+			sum, err := hex.DecodeString(value)
+			if err != nil {
+				return "", fmt.Errorf("checksum %s: %w", key, err)
 			}
+			digests = append(digests, algorithm+"="+base64.StdEncoding.EncodeToString(sum))
+		} else if algorithm, ok := strings.CutSuffix(key, "-base64"); ok {
+			digests = append(digests, algorithm+"="+value)
 		}
-		return strings.Join(parts, ","), nil
 	}
-	return "", nil
+	return strings.Join(digests, ","), nil
 }

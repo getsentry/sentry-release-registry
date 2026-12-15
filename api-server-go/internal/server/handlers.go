@@ -1,20 +1,19 @@
 package server
 
 import (
-	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 
 	"github.com/getsentry/sentry-release-registry/api-server-go/internal/registry"
 )
 
-func handleHealthz(_ *Server, w http.ResponseWriter, _ *http.Request, _ []string) error {
-	write(w, http.StatusOK, htmlType, []byte("ok\n"))
-	return nil
+func healthz(w http.ResponseWriter, _ *http.Request) {
+	io.WriteString(w, "ok\n")
 }
 
-// isStrict reports whether ?strict= asks for listings that fail on any
-// unresolvable entry.
+// isStrict reports whether the request asks for a listing to fail if any
+// entry does not resolve, rather than leave it out.
 func isStrict(r *http.Request) bool {
 	switch strings.ToLower(r.URL.Query().Get("strict")) {
 	case "1", "true", "yes":
@@ -23,113 +22,98 @@ func isStrict(r *http.Request) bool {
 	return false
 }
 
-func handlePackage(s *Server, w http.ResponseWriter, _ *http.Request, p []string) error {
-	pkg, err := s.registry.Package(p[0], p[1])
+func writeListing(w http.ResponseWriter, listing func() ([]byte, error)) error {
+	body, err := listing()
+	if err != nil {
+		return err
+	}
+	return writeJSONBytes(w, body)
+}
+
+func (s *server) listSDKs(w http.ResponseWriter, r *http.Request) error {
+	if isStrict(r) {
+		return writeListing(w, s.sdksStrict)
+	}
+	return writeListing(w, s.sdks)
+}
+
+func (s *server) sdk(w http.ResponseWriter, r *http.Request) error {
+	pkg, err := s.registry.SDK(r.PathValue("sdk_id"), r.PathValue("version"))
 	if err != nil {
 		return err
 	}
 	return writeJSON(w, pkg)
 }
 
-type versionsResponse struct {
-	Latest   any      `json:"latest"`
-	Versions []string `json:"versions"`
-}
-
-func handlePackageVersions(s *Server, w http.ResponseWriter, _ *http.Request, p []string) error {
-	latest, err := s.registry.Package(p[0], "latest")
+func (s *server) sdkVersions(w http.ResponseWriter, r *http.Request) error {
+	versions, err := s.registry.SDKVersions(r.PathValue("sdk_id"))
 	if err != nil {
 		return err
 	}
-	versions, err := s.registry.PackageVersions(p[0])
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, versionsResponse{latest, versions})
+	return writeJSON(w, versions)
 }
 
-func handlePackages(s *Server, w http.ResponseWriter, r *http.Request, _ []string) error {
-	strict, m := isStrict(r), &s.packages
-	if strict {
-		m = &s.packagesStrict
+func (s *server) listPackages(w http.ResponseWriter, r *http.Request) error {
+	if isStrict(r) {
+		return writeListing(w, s.packagesStrict)
 	}
-	pkgs, err := m.get(func() (map[string]json.RawMessage, error) { return s.registry.Packages(strict) })
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, pkgs)
+	return writeListing(w, s.packages)
 }
 
-func handleSDK(s *Server, w http.ResponseWriter, _ *http.Request, p []string) error {
-	pkg, err := s.registry.SDK(p[0], p[1])
+// pkg serves /packages/<name>/<version> and /packages/<name>/versions. The
+// name is canonical, such as "npm:@sentry/browser", so it can have slashes.
+func (s *server) pkg(w http.ResponseWriter, r *http.Request) error {
+	path := r.PathValue("package")
+	i := strings.LastIndex(path, "/")
+	if i < 0 {
+		return registry.ErrNotFound
+	}
+	name, version := path[:i], path[i+1:]
+	if version == "versions" {
+		versions, err := s.registry.PackageVersions(name)
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, versions)
+	}
+	pkg, err := s.registry.Package(name, version)
 	if err != nil {
 		return err
 	}
 	return writeJSON(w, pkg)
 }
 
-func handleSDKVersions(s *Server, w http.ResponseWriter, _ *http.Request, p []string) error {
-	latest, err := s.registry.SDK(p[0], "latest")
-	if err != nil {
-		return err
-	}
-	canonical, err := s.registry.SDKCanonical(p[0])
-	if err != nil {
-		return err
-	}
-	versions, err := s.registry.PackageVersions(canonical)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, versionsResponse{latest, versions})
+func (s *server) listApps(w http.ResponseWriter, _ *http.Request) error {
+	return writeListing(w, s.apps)
 }
 
-func handleSDKs(s *Server, w http.ResponseWriter, r *http.Request, _ []string) error {
-	strict, m := isStrict(r), &s.sdks
-	if strict {
-		m = &s.sdksStrict
-	}
-	sdks, err := m.get(func() (map[string]json.RawMessage, error) { return s.registry.SDKs(strict) })
+// app serves a version of an app. With ?response=download it redirects to
+// the file for the package, platform and arch parameters instead, as
+// install scripts use it.
+func (s *server) app(w http.ResponseWriter, r *http.Request) error {
+	app, err := s.registry.App(r.PathValue("app_id"), r.PathValue("version"))
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, sdks)
-}
-
-func handleApps(s *Server, w http.ResponseWriter, _ *http.Request, _ []string) error {
-	apps, err := s.apps.get(s.registry.Apps)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, apps)
-}
-
-// handleApp returns an app version, or with ?response=download redirects to
-// the file for the arch, platform and package parameters.
-func handleApp(s *Server, w http.ResponseWriter, r *http.Request, p []string) error {
-	app, err := s.registry.App(p[0], p[1])
-	if err != nil {
-		return err
-	}
-	q := r.URL.Query()
-	if q.Get("response") != "download" {
+	query := r.URL.Query()
+	if query.Get("response") != "download" {
 		return writeJSON(w, app)
 	}
-	if !q.Has("arch") || !q.Has("platform") || !q.Has("package") {
+	if !query.Has("package") || !query.Has("platform") || !query.Has("arch") {
 		return errBadRequest
 	}
-	d, err := registry.FindDownload(app, q.Get("package"), q.Get("arch"), q.Get("platform"))
+	download, err := registry.FindDownload(app, query.Get("package"), query.Get("platform"), query.Get("arch"))
 	if err != nil {
 		return err
 	}
-	if d.Digest != "" {
-		w.Header().Set("Digest", d.Digest)
+	if download.Digest != "" {
+		w.Header().Set("Digest", download.Digest)
 	}
-	redirect(w, http.StatusFound, d.URL)
+	http.Redirect(w, r, download.URL, http.StatusFound)
 	return nil
 }
 
-func handleMarketingSlugs(s *Server, w http.ResponseWriter, _ *http.Request, _ []string) error {
+func (s *server) marketingSlugs(w http.ResponseWriter, _ *http.Request) error {
 	slugs, err := s.registry.MarketingSlugs()
 	if err != nil {
 		return err
@@ -137,32 +121,32 @@ func handleMarketingSlugs(s *Server, w http.ResponseWriter, _ *http.Request, _ [
 	return writeJSON(w, map[string][]string{"slugs": slugs})
 }
 
-func handleMarketingSlug(s *Server, w http.ResponseWriter, _ *http.Request, p []string) error {
-	slug, err := s.registry.MarketingSlug(p[0])
+func (s *server) marketingSlug(w http.ResponseWriter, r *http.Request) error {
+	slug, err := s.registry.MarketingSlug(r.PathValue("slug"))
 	if err != nil {
 		return err
 	}
 	return writeJSON(w, slug)
 }
 
-func handleAWSLayers(s *Server, w http.ResponseWriter, _ *http.Request, _ []string) error {
+func (s *server) latestLayers(w http.ResponseWriter, _ *http.Request) error {
 	return writeJSON(w, s.layers.Latest)
 }
 
-func handleAWSLayersIndex(s *Server, w http.ResponseWriter, _ *http.Request, _ []string) error {
+func (s *server) layerIndex(w http.ResponseWriter, _ *http.Request) error {
 	return writeJSON(w, s.layers.Index)
 }
 
-func handleAWSLayerVersions(s *Server, w http.ResponseWriter, _ *http.Request, p []string) error {
-	index, ok := s.layers.Versions[p[0]]
+func (s *server) layerVersions(w http.ResponseWriter, r *http.Request) error {
+	versions, ok := s.layers.Versions[r.PathValue("runtime")]
 	if !ok {
 		return registry.ErrNotFound
 	}
-	return writeJSON(w, index)
+	return writeJSON(w, versions)
 }
 
-func handleAWSLayer(s *Server, w http.ResponseWriter, _ *http.Request, p []string) error {
-	layer, ok := s.layers.Layer(p[0], p[1])
+func (s *server) layer(w http.ResponseWriter, r *http.Request) error {
+	layer, ok := s.layers.Layer(r.PathValue("runtime"), r.PathValue("version"))
 	if !ok {
 		return registry.ErrNotFound
 	}

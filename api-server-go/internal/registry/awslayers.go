@@ -3,218 +3,189 @@ package registry
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/getsentry/sentry-release-registry/api-server-go/internal/semver"
 )
 
-// Layer is an AWS Lambda layer as served: the file's fields plus
-// "canonical", "runtime", "sdk_major" and "layer_version" per region.
+// Layer is an AWS Lambda layer for one SDK version: the fields of its file
+// plus "runtime", "sdk_major", a "canonical" name that includes the version,
+// and "layer_version" in every region.
 type Layer map[string]any
 
-// VersionIndex lists the SDK versions that have a layer for a runtime.
-type VersionIndex struct {
-	Runtime         string                     `json:"runtime"`
-	Latest          string                     `json:"latest"`
-	Versions        []string                   `json:"versions"` // newest first
-	VersionMetadata map[string]VersionMetadata `json:"version_metadata"`
+// LayerVersions lists the SDK versions that have a layer for a runtime.
+type LayerVersions struct {
+	Runtime  string   `json:"runtime"`
+	Latest   string   `json:"latest"`
+	Versions []string `json:"versions"` // newest first
+	// Metadata has the "sdk_version" of each version, and its
+	// "compatible_runtimes" and "compatible_architectures" if it lists any.
+	Metadata map[string]map[string]any `json:"version_metadata"`
 }
 
-// VersionMetadata describes the layer of one SDK version.
-type VersionMetadata struct {
-	SDKVersion              string   `json:"sdk_version"`
-	CompatibleRuntimes      []string `json:"compatible_runtimes,omitempty"`
-	CompatibleArchitectures []string `json:"compatible_architectures,omitempty"`
-}
-
-// AWSLambdaLayers holds every layer response. Layer files change only with a
-// new deployment, so they are read once at start-up.
+// AWSLambdaLayers is everything in aws-lambda-layers/<runtime>/. Each
+// runtime has a file per SDK version, and links to them for the latest
+// version ("latest"), for each major ("2") and for each minor ("2.1").
 type AWSLambdaLayers struct {
-	// Latest has the latest layer of each runtime by canonical name, with
-	// only "region" and "version" per region.
+	// Latest is the latest layer of each runtime, keyed by canonical name,
+	// with the fields of its file only.
 	Latest map[string]Layer
-	// Index has the latest layer and one per SDK major version of each
-	// runtime, by canonical name such as "aws-layer:python:v2".
+	// Index is the latest layer of each runtime and of each of its majors,
+	// keyed by canonical name, such as "aws-layer:python:v2".
 	Index map[string]Layer
-	// Versions has the version index of each runtime.
-	Versions map[string]VersionIndex
-	// layers has every layer by runtime and file name without ".json":
-	// "latest", a major ("2"), a minor ("2.1") or a full version.
-	layers map[string]map[string]Layer
+	// Versions is the version list of each runtime.
+	Versions map[string]*LayerVersions
+
+	layers map[layerKey]Layer
 }
 
-// Layer returns the layer of a runtime for a file name without ".json".
+type layerKey struct{ runtime, version string }
+
+// Layer returns the layer of a runtime for an SDK version, which can be
+// "latest", a major, a minor or a full version.
 func (l *AWSLambdaLayers) Layer(runtime, version string) (Layer, bool) {
-	layer, ok := l.layers[runtime][version]
+	layer, ok := l.layers[layerKey{runtime, version}]
 	return layer, ok
 }
 
-type layerFile struct {
-	fields     Layer
-	Canonical  string           `json:"canonical"`
-	SDKVersion string           `json:"sdk_version"`
-	Regions    []map[string]any `json:"regions"`
-}
-
-func readLayer(path string) (*layerFile, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var f layerFile
-	// Decode twice: into fields to serve everything as is, and into the
-	// struct for the fields used here. UseNumber keeps numbers exact.
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(&f.fields); err != nil {
-		return nil, err
-	}
-	dec = json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(&f); err != nil {
-		return nil, err
-	}
-	return &f, nil
-}
-
-func isDigits(s string) bool {
-	return s != "" && strings.Trim(s, "0123456789") == ""
-}
-
-// LoadAWSLambdaLayers reads aws-lambda-layers/<runtime>/*.json.
-func (r *Registry) LoadAWSLambdaLayers() (*AWSLambdaLayers, error) {
-	out := &AWSLambdaLayers{
+// AWSLambdaLayers reads all layers. They are few and are asked for
+// together, so they are read once rather than on every request.
+func (r *Registry) AWSLambdaLayers() (*AWSLambdaLayers, error) {
+	layers := &AWSLambdaLayers{
 		Latest:   map[string]Layer{},
 		Index:    map[string]Layer{},
-		Versions: map[string]VersionIndex{},
-		layers:   map[string]map[string]Layer{},
+		Versions: map[string]*LayerVersions{},
+		layers:   map[layerKey]Layer{},
 	}
-	root := filepath.Join(r.root, "aws-lambda-layers")
-	runtimes, err := listDir(root)
+	runtimes, err := r.readDir("aws-lambda-layers")
 	if err != nil {
 		return nil, err
 	}
 	for _, runtime := range runtimes {
-		names, err := listDir(filepath.Join(root, runtime))
-		if err != nil {
-			return nil, err
+		if err := r.readRuntime(layers, runtime); err != nil {
+			return nil, fmt.Errorf("aws-lambda-layers/%s: %w", runtime, err)
 		}
-		out.layers[runtime] = map[string]Layer{}
-		index := VersionIndex{Runtime: runtime, Versions: []string{}, VersionMetadata: map[string]VersionMetadata{}}
-		var latest Layer
-		var majors []Layer
-
-		for _, name := range names {
-			version, ok := strings.CutSuffix(name, ".json")
-			if !ok || name == "base.json" {
-				continue
-			}
-			f, err := readLayer(filepath.Join(root, runtime, name))
-			if err != nil {
-				return nil, fmt.Errorf("aws-lambda-layers/%s/%s: %w", runtime, name, err)
-			}
-			layer, err := f.normalize(runtime, version)
-			if err != nil {
-				return nil, fmt.Errorf("aws-lambda-layers/%s/%s: %w", runtime, name, err)
-			}
-			out.layers[runtime][version] = layer
-
-			switch {
-			case version == "latest":
-				latest = layer
-				out.Latest[f.Canonical] = f.summary()
-			case isDigits(version):
-				majors = append(majors, layer)
-			default:
-				if _, err := semver.Parse(version); err != nil {
-					continue // minor versions such as "2.1" are served but not listed
-				}
-				index.Versions = append(index.Versions, version)
-				var meta VersionMetadata
-				if err := remarshal(f.fields, &meta); err != nil {
-					return nil, fmt.Errorf("aws-lambda-layers/%s/%s: %w", runtime, name, err)
-				}
-				index.VersionMetadata[version] = meta
-			}
-		}
-
-		if latest == nil {
-			continue
-		}
-		out.Index[latest["canonical"].(string)] = latest
-		for _, m := range majors {
-			out.Index[m["canonical"].(string)] = m
-		}
-		slices.SortStableFunc(index.Versions, func(a, b string) int {
-			va, _ := semver.Parse(a)
-			vb, _ := semver.Parse(b)
-			return semver.Compare(vb, va)
-		})
-		index.Latest = latest["sdk_version"].(string)
-		out.Versions[runtime] = index
 	}
-	return out, nil
+	return layers, nil
 }
 
-// normalize builds the served layer. The canonical name of any file but
-// latest.json gets a version suffix: the major for "2.json", otherwise the
-// SDK version.
-func (f *layerFile) normalize(runtime, version string) (Layer, error) {
-	sdkVersion, err := semver.Parse(f.SDKVersion)
-	if err != nil {
-		return nil, err
-	}
-	if f.Canonical == "" {
-		return nil, fmt.Errorf("canonical is missing")
-	}
-	canonical := f.Canonical
-	switch {
-	case version == "latest":
-	case isDigits(version):
-		canonical += ":v" + version
-	default:
-		canonical += ":v" + f.SDKVersion
-	}
-
-	regions := make([]any, len(f.Regions))
-	for i, region := range f.Regions {
-		v, ok := region["version"]
-		if !ok {
-			return nil, fmt.Errorf("region %d has no version", i)
-		}
-		r := maps.Clone(region)
-		r["layer_version"] = v
-		regions[i] = r
-	}
-
-	layer := maps.Clone(f.fields)
-	layer["canonical"] = canonical
-	layer["runtime"] = runtime
-	layer["regions"] = regions
-	layer["sdk_major"] = sdkVersion.Major
-	return layer, nil
-}
-
-// summary is the latest layer as listed by /aws-lambda-layers.
-func (f *layerFile) summary() Layer {
-	regions := make([]any, len(f.Regions))
-	for i, region := range f.Regions {
-		regions[i] = map[string]any{"region": region["region"], "version": region["version"]}
-	}
-	layer := maps.Clone(f.fields)
-	layer["regions"] = regions
-	return layer
-}
-
-func remarshal(from, to any) error {
-	data, err := json.Marshal(from)
+func (r *Registry) readRuntime(layers *AWSLambdaLayers, runtime string) error {
+	dir := "aws-lambda-layers/" + runtime
+	files, err := r.readDir(dir)
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(data, to)
+	versions := &LayerVersions{Runtime: runtime, Versions: []string{}, Metadata: map[string]map[string]any{}}
+	var latest Layer
+	var majors []Layer
+
+	for _, file := range files {
+		version, ok := strings.CutSuffix(file, ".json")
+		if !ok || version == "base" { // base.json is the template for new layers
+			continue
+		}
+		fields, err := r.readLayer(dir + "/" + file)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		layer, err := newLayer(fields, runtime, version)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		layers.layers[layerKey{runtime, version}] = layer
+
+		switch _, err := semver.Parse(version); {
+		case version == "latest":
+			latest = layer
+			layers.Latest[fields["canonical"].(string)] = fields
+		case isDigits(version):
+			majors = append(majors, layer)
+		case err == nil:
+			versions.Versions = append(versions.Versions, version)
+			metadata := map[string]any{"sdk_version": fields["sdk_version"]}
+			for _, key := range []string{"compatible_runtimes", "compatible_architectures"} {
+				if list, _ := fields[key].([]any); len(list) > 0 {
+					metadata[key] = list
+				}
+			}
+			versions.Metadata[version] = metadata
+		}
+	}
+
+	// A runtime without a latest layer is not listed, but its layers can
+	// still be asked for by version.
+	if latest == nil {
+		return nil
+	}
+	for _, layer := range append(majors, latest) {
+		layers.Index[layer["canonical"].(string)] = layer
+	}
+	if err := semver.Sort(versions.Versions); err != nil {
+		return err
+	}
+	slices.Reverse(versions.Versions)
+	versions.Latest = latest["sdk_version"].(string)
+	layers.Versions[runtime] = versions
+	return nil
+}
+
+// readLayer decodes a layer file. Numbers stay as written.
+func (r *Registry) readLayer(name string) (Layer, error) {
+	data, err := fs.ReadFile(r.fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	var fields Layer
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&fields); err != nil {
+		return nil, err
+	}
+	return fields, nil
+}
+
+// newLayer builds the layer of a file named <version>.json from its fields.
+func newLayer(fields Layer, runtime, version string) (Layer, error) {
+	canonical, _ := fields["canonical"].(string)
+	sdkVersion, _ := fields["sdk_version"].(string)
+	regions, _ := fields["regions"].([]any)
+	if canonical == "" || regions == nil {
+		return nil, errors.New("canonical or regions is missing")
+	}
+	sdk, err := semver.Parse(sdkVersion)
+	if err != nil {
+		return nil, fmt.Errorf("sdk_version: %w", err)
+	}
+
+	layer := maps.Clone(fields)
+	layer["runtime"] = runtime
+	layer["sdk_major"] = sdk.Major
+	switch {
+	case version == "latest":
+	case isDigits(version):
+		layer["canonical"] = canonical + ":v" + version
+	default:
+		layer["canonical"] = canonical + ":v" + sdkVersion
+	}
+	withLayerVersion := make([]any, len(regions))
+	for i, region := range regions {
+		region, ok := region.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("region %d is not an object", i)
+		}
+		region = maps.Clone(region)
+		region["layer_version"] = region["version"]
+		withLayerVersion[i] = region
+	}
+	layer["regions"] = withLayerVersion
+	return layer, nil
+}
+
+func isDigits(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
 }

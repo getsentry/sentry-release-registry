@@ -2,153 +2,202 @@ package telemetry
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
+	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
-// Sentry reports errors to Sentry through the envelope endpoint. It sends
-// error events only; it does not trace or profile.
-type Sentry struct {
-	endpoint    string
-	auth        string
-	environment string
-	release     string
-	serverName  string
-	queue       chan []byte
-	client      *http.Client
+// SentryHandler is a [slog.Handler] that reports every record of level
+// Error and above to Sentry, as an event with the record's message and
+// attributes. If an attribute holds an error, it is the event's exception.
+//
+// It reports errors only: no traces, profiles or sessions.
+type SentryHandler struct {
+	*sentry // shared with the handlers that WithAttrs and WithGroup return
+	attrs   []slog.Attr
+	group   string // prefix for attribute keys
 }
 
-// NewSentryFromEnv configures reporting from SENTRY_DSN, SENTRY_ENVIRONMENT
-// and SENTRY_RELEASE. Without a DSN it returns nil, and reporting does
-// nothing.
-func NewSentryFromEnv() *Sentry {
-	dsn := os.Getenv("SENTRY_DSN")
-	if dsn == "" {
-		return nil
-	}
+type sentry struct {
+	endpoint string
+	auth     string
+	base     map[string]any // in every event
+	client   *http.Client
+	queue    chan []byte
+	pending  sync.WaitGroup
+}
+
+// NewSentryHandler returns a handler that sends to the project of a DSN.
+// The environment and release are added to every event unless empty.
+func NewSentryHandler(dsn, environment, release string) (*SentryHandler, error) {
 	u, err := url.Parse(dsn)
-	if err != nil || u.User == nil || u.Host == "" {
-		log.Printf("sentry: invalid SENTRY_DSN, error reporting is off")
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("sentry DSN: %w", err)
 	}
-	path := strings.TrimSuffix(u.Path, "/")
-	i := strings.LastIndex(path, "/")
-	projectID := path[i+1:]
-	if projectID == "" {
-		log.Printf("sentry: SENTRY_DSN has no project ID, error reporting is off")
-		return nil
+	// https://<key>@<host>[/<path>]/<project>
+	project := path.Base(u.Path)
+	if u.User.Username() == "" || u.Host == "" || project == "/" || project == "." {
+		return nil, errors.New("sentry DSN: need https://<key>@<host>/<project>")
 	}
-	host, _ := os.Hostname()
-	s := &Sentry{
-		endpoint:    fmt.Sprintf("%s://%s%s/api/%s/envelope/", u.Scheme, u.Host, path[:i], projectID),
-		auth:        fmt.Sprintf("Sentry sentry_version=7, sentry_client=release-registry-go/1.0, sentry_key=%s", u.User.Username()),
-		environment: os.Getenv("SENTRY_ENVIRONMENT"),
-		release:     os.Getenv("SENTRY_RELEASE"),
-		serverName:  host,
-		queue:       make(chan []byte, 100),
-		client:      &http.Client{Timeout: 10 * time.Second},
+	u.Path = path.Join(path.Dir(u.Path), "api", project, "envelope") + "/"
+	key := u.User.Username()
+	u.User = nil
+
+	s := &sentry{
+		endpoint: u.String(),
+		auth:     "Sentry sentry_version=7, sentry_client=release-registry/1.0, sentry_key=" + key,
+		base:     map[string]any{"platform": "go", "logger": "slog"},
+		client:   &http.Client{Timeout: 10 * time.Second},
+		queue:    make(chan []byte, 100),
 	}
-	go s.run()
-	return s
+	if environment != "" {
+		s.base["environment"] = environment
+	}
+	if release != "" {
+		s.base["release"] = release
+	}
+	if host, err := os.Hostname(); err == nil {
+		s.base["server_name"] = host
+	}
+	go s.send()
+	return &SentryHandler{sentry: s}, nil
 }
 
-func (s *Sentry) run() {
-	for envelope := range s.queue {
-		req, err := http.NewRequest(http.MethodPost, s.endpoint, bytes.NewReader(envelope))
-		if err != nil {
+func (h *SentryHandler) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= slog.LevelError
+}
+
+func (h *SentryHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	h2 := *h
+	h2.attrs = slices.Clip(h.attrs)
+	for _, a := range attrs {
+		a.Key = h.group + a.Key
+		h2.attrs = append(h2.attrs, a)
+	}
+	return &h2
+}
+
+func (h *SentryHandler) WithGroup(name string) slog.Handler {
+	h2 := *h
+	h2.group += name + "."
+	return &h2
+}
+
+func (h *SentryHandler) Handle(_ context.Context, r slog.Record) error {
+	event := maps.Clone(h.base)
+	event["event_id"] = eventID()
+	event["timestamp"] = r.Time.UTC().Format(time.RFC3339Nano)
+	event["level"] = "error"
+	event["logentry"] = map[string]any{"formatted": r.Message}
+
+	attrs := slices.Clip(h.attrs)
+	r.Attrs(func(a slog.Attr) bool {
+		a.Key = h.group + a.Key
+		attrs = append(attrs, a)
+		return true
+	})
+	extra := map[string]string{}
+	for _, a := range attrs {
+		v := a.Value.Resolve()
+		if err, ok := v.Any().(error); ok && event["exception"] == nil {
+			event["exception"] = map[string]any{"values": []any{exception(err, r.PC)}}
 			continue
 		}
-		req.Header.Set("Content-Type", "application/x-sentry-envelope")
-		req.Header.Set("X-Sentry-Auth", s.auth)
-		resp, err := s.client.Do(req)
-		if err != nil {
-			log.Printf("sentry: sending event failed: %v", err)
-			continue
-		}
-		resp.Body.Close()
+		extra[a.Key] = v.String()
 	}
-}
-
-type frame struct {
-	Function string `json:"function"`
-	Filename string `json:"filename"`
-	AbsPath  string `json:"abs_path"`
-	Lineno   int    `json:"lineno"`
-	InApp    bool   `json:"in_app"`
-}
-
-// CaptureError reports err, and the request it happened in if any, without
-// blocking. A full queue drops the event.
-func (s *Sentry) CaptureError(err error, req *http.Request) {
-	if s == nil || err == nil {
-		return
-	}
-	pcs := make([]uintptr, 50)
-	n := runtime.Callers(2, pcs)
-	frames := runtime.CallersFrames(pcs[:n])
-	var stack []frame
-	for {
-		f, more := frames.Next()
-		stack = append(stack, frame{
-			Function: f.Function,
-			Filename: f.File,
-			AbsPath:  f.File,
-			Lineno:   f.Line,
-			InApp:    strings.Contains(f.Function, "api-server-go"),
-		})
-		if !more {
-			break
-		}
-	}
-	// Sentry wants the innermost frame last.
-	for i, j := 0, len(stack)-1; i < j; i, j = i+1, j-1 {
-		stack[i], stack[j] = stack[j], stack[i]
+	if len(extra) > 0 {
+		event["extra"] = extra
 	}
 
-	id := make([]byte, 16)
-	_, _ = rand.Read(id)
-	eventID := hex.EncodeToString(id)
-	event := map[string]any{
-		"event_id":    eventID,
-		"timestamp":   float64(time.Now().UnixNano()) / 1e9,
-		"platform":    "go",
-		"level":       "error",
-		"server_name": s.serverName,
-		"exception": map[string]any{"values": []any{map[string]any{
-			"type":       fmt.Sprintf("%T", err),
-			"value":      err.Error(),
-			"stacktrace": map[string]any{"frames": stack},
-		}}},
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return err
 	}
-	if s.environment != "" {
-		event["environment"] = s.environment
-	}
-	if s.release != "" {
-		event["release"] = s.release
-	}
-	if req != nil {
-		event["request"] = map[string]any{"method": req.Method, "url": req.URL.String()}
-	}
-	payload, mErr := json.Marshal(event)
-	if mErr != nil {
-		return
-	}
+	// An envelope: a header, then for each item a header and a payload.
 	var envelope bytes.Buffer
-	fmt.Fprintf(&envelope, `{"event_id":%q,"sent_at":%q}`+"\n", eventID, time.Now().UTC().Format(time.RFC3339))
-	fmt.Fprintf(&envelope, `{"type":"event","length":%d}`+"\n", len(payload))
+	enc := json.NewEncoder(&envelope)
+	enc.Encode(map[string]any{"event_id": event["event_id"], "sent_at": time.Now().UTC().Format(time.RFC3339)})
+	enc.Encode(map[string]any{"type": "event", "length": len(payload)})
 	envelope.Write(payload)
 	envelope.WriteByte('\n')
+
+	h.pending.Add(1)
 	select {
-	case s.queue <- envelope.Bytes():
-	default:
+	case h.queue <- envelope.Bytes():
+	default: // Sentry is slower than the errors come in: drop this one
+		h.pending.Done()
+	}
+	return nil
+}
+
+// exception describes an error for Sentry. Its stack trace is the one
+// frame that slog records: where the error was logged.
+func exception(err error, pc uintptr) map[string]any {
+	exc := map[string]any{
+		"type":  strings.TrimPrefix(fmt.Sprintf("%T", err), "*"),
+		"value": err.Error(),
+	}
+	if pc != 0 {
+		f, _ := runtime.CallersFrames([]uintptr{pc}).Next()
+		exc["stacktrace"] = map[string]any{"frames": []any{map[string]any{
+			"function": f.Function,
+			"abs_path": f.File,
+			"filename": path.Base(f.File),
+			"lineno":   f.Line,
+			"in_app":   true,
+		}}}
+	}
+	return exc
+}
+
+func eventID() string {
+	var id [16]byte
+	rand.Read(id[:])
+	return hex.EncodeToString(id[:])
+}
+
+func (s *sentry) send() {
+	for envelope := range s.queue {
+		req, err := http.NewRequest(http.MethodPost, s.endpoint, bytes.NewReader(envelope))
+		if err == nil {
+			req.Header.Set("Content-Type", "application/x-sentry-envelope")
+			req.Header.Set("X-Sentry-Auth", s.auth)
+			var resp *http.Response
+			if resp, err = s.client.Do(req); err == nil {
+				resp.Body.Close()
+			}
+		}
+		if err != nil {
+			// Not through slog, which would report the failure to Sentry.
+			fmt.Fprintln(os.Stderr, "sentry: sending an event failed:", err)
+		}
+		s.pending.Done()
+	}
+}
+
+// Flush waits until the events reported so far are sent, or ctx is done.
+func (h *SentryHandler) Flush(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		h.pending.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
 	}
 }

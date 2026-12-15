@@ -1,4 +1,4 @@
-// Package registry reads release data from a checkout of this repository:
+// Package registry reads release data from this repository's tree:
 // packages, SDKs, apps, marketing slugs and AWS Lambda layers.
 package registry
 
@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
-	"path/filepath"
+	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"syscall"
@@ -16,60 +16,58 @@ import (
 	"github.com/getsentry/sentry-release-registry/api-server-go/internal/semver"
 )
 
-// ErrNotFound is returned for anything that does not exist, including names
-// that are not valid paths.
+// ErrNotFound means that what was asked for is not in the registry.
 var ErrNotFound = errors.New("not found")
 
-// namespaceMarker marks a folder such as packages/npm/@sentry whose
-// subfolders are packages.
+// namespaceMarker is a file that marks a folder such as packages/npm/@sentry
+// as a namespace: its subfolders are the packages.
 const namespaceMarker = "__NAMESPACE__"
 
-// Registry is a checkout of this repository.
+// Registry reads the tree of this repository.
 type Registry struct {
-	root   string
-	report func(error)
+	fsys fs.FS
 }
 
-// New returns a registry rooted at root. report receives problems that are
-// skipped rather than failing a request, such as an SDK whose link is broken.
-func New(root string, report func(error)) *Registry {
-	if report == nil {
-		report = func(error) {}
-	}
-	return &Registry{root: root, report: report}
+// New returns a registry that reads from fsys, the root of this repository.
+//
+// Names from requests become file names, so fsys has to keep them inside
+// the tree: use [os.Root.FS], which also refuses symlinks that leave it.
+func New(fsys fs.FS) *Registry {
+	return &Registry{fsys: fsys}
 }
 
-// path joins path components under the root. Components may contain "/" but
-// no empty, "." or ".." segment, so a request can never leave the root.
-func (r *Registry) path(components ...string) (string, error) {
-	elems := []string{r.root}
-	for _, c := range components {
-		for _, seg := range strings.Split(c, "/") {
-			if seg == "" || seg == "." || seg == ".." || strings.ContainsRune(seg, 0) {
-				return "", ErrNotFound
-			}
-		}
-		elems = append(elems, c)
-	}
-	return filepath.Join(elems...), nil
-}
-
-func readJSON(path string, v any) error {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return ErrNotFound
-	}
+// readJSON decodes the file name into v. A name that is not a file in the
+// tree gives ErrNotFound.
+//
+// Callers build name by joining with "/" rather than with [path.Join], which
+// would resolve ".." elements instead of leaving them to be rejected.
+func (r *Registry) readJSON(name string, v any) error {
+	data, err := fs.ReadFile(r.fsys, name)
 	if err != nil {
+		if isNotFound(err) {
+			return ErrNotFound
+		}
 		return err
 	}
 	if err := json.Unmarshal(data, v); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil
 }
 
-func listDir(path string) ([]string, error) {
-	entries, err := os.ReadDir(path)
+// isNotFound reports whether err says that a name does not name a file:
+// nothing is there, part of it is a file rather than a folder, or it is not
+// a valid path at all (an empty, "." or ".." element, a NUL byte, too long).
+func isNotFound(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) ||
+		errors.Is(err, fs.ErrInvalid) ||
+		errors.Is(err, syscall.ENOTDIR) ||
+		errors.Is(err, syscall.EINVAL) ||
+		errors.Is(err, syscall.ENAMETOOLONG)
+}
+
+func (r *Registry) readDir(name string) ([]string, error) {
+	entries, err := fs.ReadDir(r.fsys, name)
 	if err != nil {
 		return nil, err
 	}
@@ -80,107 +78,102 @@ func listDir(path string) ([]string, error) {
 	return names, nil
 }
 
-// packageDir maps a canonical name such as "maven:io.sentry:sentry" to its
-// folder below packages/, here "maven/io.sentry/sentry".
+// canonical is the part of a package's JSON that names it.
+type canonical struct {
+	Canonical string `json:"canonical"`
+}
+
+// packageDir returns the folder of a package from its canonical name, such
+// as "npm:@sentry/browser". Further colons separate folders too:
+// "maven:io.sentry:sentry" is packages/maven/io.sentry/sentry.
 func packageDir(canonical string) (string, error) {
 	registry, name, ok := strings.Cut(canonical, ":")
 	if !ok {
 		return "", ErrNotFound
 	}
-	return registry + "/" + strings.ReplaceAll(name, ":", "/"), nil
+	return "packages/" + registry + "/" + strings.ReplaceAll(name, ":", "/"), nil
 }
 
-// Package returns a version of a package, or "latest".
+// Package returns a version of a package. The version "latest" and partial
+// versions such as "8" or "8.1" are links to full versions.
 func (r *Registry) Package(canonical, version string) (json.RawMessage, error) {
 	dir, err := packageDir(canonical)
 	if err != nil {
 		return nil, err
 	}
-	p, err := r.path("packages", dir, version+".json")
-	if err != nil {
+	var pkg json.RawMessage
+	if err := r.readJSON(dir+"/"+version+".json", &pkg); err != nil {
 		return nil, err
 	}
-	var data json.RawMessage
-	return data, readJSON(p, &data)
+	return pkg, nil
 }
 
-// PackageVersions returns all versions of a package, oldest first.
-func (r *Registry) PackageVersions(canonical string) ([]string, error) {
-	dir, err := packageDir(canonical)
+// Versions is the latest version of a package and the names of all its
+// versions, oldest first.
+type Versions struct {
+	Latest   json.RawMessage `json:"latest"`
+	Versions []string        `json:"versions"`
+}
+
+// PackageVersions returns the versions of a package.
+func (r *Registry) PackageVersions(canonical string) (*Versions, error) {
+	latest, err := r.Package(canonical, "latest")
 	if err != nil {
 		return nil, err
 	}
-	p, err := r.path("packages", dir)
+	dir, _ := packageDir(canonical)
+	files, err := r.readDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	names, err := listDir(p)
-	if err != nil {
-		return nil, err
-	}
-	type entry struct {
-		name string
-		v    semver.Version
-	}
-	var versions []entry
-	for _, name := range names {
-		if !strings.HasSuffix(name, ".json") {
+	// Several files can hold the same version: latest.json, 8.json and
+	// 8.1.json all link to a full version.
+	seen := map[string]bool{}
+	for _, file := range files {
+		if !strings.HasSuffix(file, ".json") {
 			continue
 		}
 		var pkg struct {
 			Version string `json:"version"`
 		}
-		if err := readJSON(filepath.Join(p, name), &pkg); err != nil {
-			return nil, fmt.Errorf("%s/%s: %w", dir, name, err)
+		if err := r.readJSON(dir+"/"+file, &pkg); err != nil {
+			// %v: a broken link here is bad data, not a missing package.
+			return nil, fmt.Errorf("%s/%s: %v", dir, file, err)
 		}
-		if slices.ContainsFunc(versions, func(e entry) bool { return e.name == pkg.Version }) {
-			continue // latest.json and the like repeat a version
-		}
-		v, err := semver.Parse(pkg.Version)
-		if err != nil {
-			return nil, fmt.Errorf("%s/%s: %w", dir, name, err)
-		}
-		versions = append(versions, entry{pkg.Version, v})
+		seen[pkg.Version] = true
 	}
-	slices.SortFunc(versions, func(a, b entry) int {
-		if c := semver.Compare(a.v, b.v); c != 0 {
-			return c
-		}
-		return strings.Compare(a.name, b.name)
-	})
-	out := make([]string, len(versions))
-	for i, e := range versions {
-		out[i] = e.name
+	versions := slices.Collect(maps.Keys(seen))
+	if err := semver.Sort(versions); err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
 	}
-	return out, nil
+	return &Versions{Latest: latest, Versions: versions}, nil
 }
 
-// packageNames lists the canonical names of all package folders, such as
-// "npm:@sentry/browser".
+// packageNames lists every package as "<registry>:<name>".
 func (r *Registry) packageNames() ([]string, error) {
-	root := filepath.Join(r.root, "packages")
-	registries, err := listDir(root)
+	registries, err := r.readDir("packages")
 	if err != nil {
 		return nil, err
 	}
 	var names []string
-	for _, reg := range registries {
-		items, err := listDir(filepath.Join(root, reg))
+	for _, registry := range registries {
+		dir := "packages/" + registry
+		items, err := r.readDir(dir)
 		if err != nil {
 			return nil, err
 		}
 		for _, item := range items {
-			if _, err := os.Stat(filepath.Join(root, reg, item, namespaceMarker)); err != nil {
-				names = append(names, reg+":"+item)
+			if _, err := fs.Stat(r.fsys, dir+"/"+item+"/"+namespaceMarker); err != nil {
+				names = append(names, registry+":"+item)
 				continue
 			}
-			subitems, err := listDir(filepath.Join(root, reg, item))
+			packages, err := r.readDir(dir + "/" + item)
 			if err != nil {
 				return nil, err
 			}
-			for _, sub := range subitems {
-				if sub != namespaceMarker {
-					names = append(names, reg+":"+item+"/"+sub)
+			for _, pkg := range packages {
+				if pkg != namespaceMarker {
+					names = append(names, registry+":"+item+"/"+pkg)
 				}
 			}
 		}
@@ -188,16 +181,17 @@ func (r *Registry) packageNames() ([]string, error) {
 	return names, nil
 }
 
-// Packages returns the latest version of every package by canonical name.
-// Packages without a latest version are left out, or with strict an error.
+// Packages returns the latest version of every package, keyed by canonical
+// name. A package without a latest version is left out, or is an error if
+// strict is set.
 func (r *Registry) Packages(strict bool) (map[string]json.RawMessage, error) {
 	names, err := r.packageNames()
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]json.RawMessage{}
+	packages := make(map[string]json.RawMessage, len(names))
 	for _, name := range names {
-		data, err := r.Package(name, "latest")
+		pkg, err := r.Package(name, "latest")
 		if errors.Is(err, ErrNotFound) {
 			if strict {
 				return nil, fmt.Errorf("package %s has no latest version", name)
@@ -207,111 +201,74 @@ func (r *Registry) Packages(strict bool) (map[string]json.RawMessage, error) {
 		if err != nil {
 			return nil, fmt.Errorf("package %s: %w", name, err)
 		}
-		var pkg struct {
-			Canonical string `json:"canonical"`
-		}
-		if err := json.Unmarshal(data, &pkg); err != nil {
+		var c canonical
+		if err := json.Unmarshal(pkg, &c); err != nil {
 			return nil, fmt.Errorf("package %s: %w", name, err)
 		}
-		out[pkg.Canonical] = data
+		packages[c.Canonical] = pkg
 	}
-	return out, nil
+	return packages, nil
 }
 
-// sdkLink returns the canonical name of the package an SDK links to.
-func (r *Registry) sdkLink(id string) (string, error) {
-	p, err := r.path("sdks", id, "latest.json")
-	if err != nil {
+// sdkPackage returns the canonical name of the package an SDK stands for.
+// sdks/<id> is a link to the package's folder.
+func (r *Registry) sdkPackage(id string) (string, error) {
+	var c canonical
+	if err := r.readJSON("sdks/"+id+"/latest.json", &c); err != nil {
 		return "", err
 	}
-	var sdk struct {
-		Canonical string `json:"canonical"`
-	}
-	return sdk.Canonical, readJSON(p, &sdk)
+	return c.Canonical, nil
 }
 
-// SDK returns a version of the package an SDK links to, or "latest".
+// SDK returns a version of the package an SDK stands for.
 func (r *Registry) SDK(id, version string) (json.RawMessage, error) {
-	canonical, err := r.sdkLink(id)
+	pkg, err := r.sdkPackage(id)
 	if err != nil {
 		return nil, err
 	}
-	return r.Package(canonical, version)
+	return r.Package(pkg, version)
 }
 
-// SDKCanonical returns the canonical name of an SDK's latest package.
-func (r *Registry) SDKCanonical(id string) (string, error) {
-	data, err := r.SDK(id, "latest")
+// SDKVersions returns the versions of the package an SDK stands for.
+func (r *Registry) SDKVersions(id string) (*Versions, error) {
+	pkg, err := r.sdkPackage(id)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	var pkg struct {
-		Canonical string `json:"canonical"`
-	}
-	return pkg.Canonical, json.Unmarshal(data, &pkg)
+	return r.PackageVersions(pkg)
 }
 
-// SDKs returns the latest package of every SDK by SDK name. An SDK without
-// sdks/<id>/latest.json, such as a broken link, is reported and left out. An SDK whose package has no latest version is
-// left out, or with strict an error.
+// SDKs returns the latest package version of every SDK, keyed by SDK name.
+//
+// An SDK whose link is broken is logged as an error and left out. An SDK
+// whose package has no latest version is left out too, or is an error if
+// strict is set.
 func (r *Registry) SDKs(strict bool) (map[string]json.RawMessage, error) {
-	ids, err := listDir(filepath.Join(r.root, "sdks"))
+	ids, err := r.readDir("sdks")
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]json.RawMessage{}
+	sdks := make(map[string]json.RawMessage, len(ids))
 	for _, id := range ids {
-		canonical, err := r.sdkLink(id)
+		name, err := r.sdkPackage(id)
 		if errors.Is(err, ErrNotFound) {
-			r.report(fmt.Errorf("sdks/%s/latest.json does not exist", id))
+			slog.Error("SDK does not link to a package", "sdk", id)
 			continue
 		}
 		if err != nil {
 			return nil, fmt.Errorf("sdk %s: %w", id, err)
 		}
-		data, err := r.Package(canonical, "latest")
+		pkg, err := r.Package(name, "latest")
 		if errors.Is(err, ErrNotFound) {
 			if strict {
-				return nil, fmt.Errorf("sdk %s: package %s has no latest version", id, canonical)
+				return nil, fmt.Errorf("sdk %s: package %s has no latest version", id, name)
 			}
 			continue
 		}
 		if err != nil {
 			return nil, fmt.Errorf("sdk %s: %w", id, err)
 		}
-		out[id] = data
+		sdks[id] = pkg
 	}
-	return out, nil
-}
-
-// App returns a version of an app, or "latest".
-func (r *Registry) App(id, version string) (json.RawMessage, error) {
-	p, err := r.path("apps", id, version+".json")
-	if err != nil {
-		return nil, err
-	}
-	var data json.RawMessage
-	return data, readJSON(p, &data)
-}
-
-// Apps returns the latest version of every app. Apps without a latest
-// version are reported and left out.
-func (r *Registry) Apps() (map[string]json.RawMessage, error) {
-	ids, err := listDir(filepath.Join(r.root, "apps"))
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]json.RawMessage{}
-	for _, id := range ids {
-		data, err := r.App(id, "latest")
-		if errors.Is(err, ErrNotFound) {
-			r.report(fmt.Errorf("app %s has no latest version", id))
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("app %s: %w", id, err)
-		}
-		out[id] = data
-	}
-	return out, nil
+	return sdks, nil
 }

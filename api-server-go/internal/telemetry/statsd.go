@@ -1,72 +1,73 @@
-// Package telemetry sends metrics to a DogStatsD agent and errors to Sentry,
-// using only the standard library.
+// Package telemetry sends metrics to a DogStatsD agent and errors to Sentry.
 package telemetry
 
 import (
+	"cmp"
+	"log/slog"
 	"net"
 	"os"
+	"slices"
 	"strings"
 )
 
-// Metrics sends counters to DogStatsD over UDP.
-// Sends never block, and errors are ignored.
+// Metrics sends counters to a DogStatsD agent over UDP. Sending never
+// blocks, and a nil *Metrics sends nothing.
 type Metrics struct {
-	prefix string
-	tags   []string
 	conn   net.Conn
+	prefix string
+	tags   []string // on every metric
 }
 
-// NewMetricsFromEnv configures metrics like datadog's DogStatsd defaults:
-// DD_AGENT_HOST (default localhost), DD_DOGSTATSD_PORT (default 8125),
-// constant tags from DATADOG_TAGS, DD_ENV, DD_SERVICE and DD_VERSION, and
-// the metric prefix from METRICS_PREFIX (default release_registry).
+// NewMetrics reads the agent's address and the tags for every metric from
+// the environment, with the variables and defaults of Datadog's clients:
 //
-// Set DD_DOGSTATSD_DISABLE=1 to turn metrics off.
-func NewMetricsFromEnv() *Metrics {
-	m := &Metrics{prefix: envOr("METRICS_PREFIX", "release_registry")}
+//   - DD_AGENT_HOST (localhost) and DD_DOGSTATSD_PORT (8125)
+//   - DATADOG_TAGS, a comma-separated list
+//   - DD_ENV, DD_SERVICE, DD_VERSION and DD_ENTITY_ID
+//   - METRICS_PREFIX (release_registry)
+//
+// DD_DOGSTATSD_DISABLE=1 turns metrics off.
+func NewMetrics() *Metrics {
 	if os.Getenv("DD_DOGSTATSD_DISABLE") == "1" {
-		return m
+		return nil
 	}
-	if t := os.Getenv("DATADOG_TAGS"); t != "" {
-		for _, tag := range strings.Split(t, ",") {
-			if tag = strings.TrimSpace(tag); tag != "" {
-				m.tags = append(m.tags, tag)
-			}
+	addr := net.JoinHostPort(
+		cmp.Or(os.Getenv("DD_AGENT_HOST"), "localhost"),
+		cmp.Or(os.Getenv("DD_DOGSTATSD_PORT"), "8125"),
+	)
+	conn, err := net.Dial("udp", addr)
+	if err != nil {
+		slog.Warn("metrics are off", "agent", addr, "err", err)
+		return nil
+	}
+
+	m := &Metrics{conn: conn, prefix: cmp.Or(os.Getenv("METRICS_PREFIX"), "release_registry")}
+	for tag := range strings.SplitSeq(os.Getenv("DATADOG_TAGS"), ",") {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			m.tags = append(m.tags, tag)
 		}
 	}
-	for _, kv := range [][2]string{{"env", "DD_ENV"}, {"service", "DD_SERVICE"}, {"version", "DD_VERSION"}} {
-		if v := os.Getenv(kv[1]); v != "" {
-			m.tags = append(m.tags, kv[0]+":"+v)
+	for _, t := range []struct{ name, env string }{
+		{"dd.internal.entity_id", "DD_ENTITY_ID"},
+		{"env", "DD_ENV"},
+		{"service", "DD_SERVICE"},
+		{"version", "DD_VERSION"},
+	} {
+		if v := os.Getenv(t.env); v != "" {
+			m.tags = append(m.tags, t.name+":"+v)
 		}
-	}
-	addr := net.JoinHostPort(envOr("DD_AGENT_HOST", "localhost"), envOr("DD_DOGSTATSD_PORT", "8125"))
-	if conn, err := net.Dial("udp", addr); err == nil {
-		m.conn = conn
 	}
 	return m
 }
 
-func envOr(name, fallback string) string {
-	if v := os.Getenv(name); v != "" {
-		return v
-	}
-	return fallback
-}
-
-// Increment adds one to a counter.
+// Increment adds one to the counter name.
 func (m *Metrics) Increment(name string, tags ...string) {
-	if m == nil || m.conn == nil {
+	if m == nil {
 		return
 	}
-	var b strings.Builder
-	b.WriteString(m.prefix)
-	b.WriteByte('.')
-	b.WriteString(name)
-	b.WriteString(":1|c")
-	all := append(append([]string(nil), tags...), m.tags...)
-	if len(all) > 0 {
-		b.WriteString("|#")
-		b.WriteString(strings.Join(all, ","))
+	datagram := m.prefix + "." + name + ":1|c"
+	if tags = slices.Concat(tags, m.tags); len(tags) > 0 {
+		datagram += "|#" + strings.Join(tags, ",")
 	}
-	_, _ = m.conn.Write([]byte(b.String()))
+	_, _ = m.conn.Write([]byte(datagram)) // UDP: a lost metric is fine
 }

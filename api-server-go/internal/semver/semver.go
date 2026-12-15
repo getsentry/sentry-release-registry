@@ -5,70 +5,83 @@ import (
 	"cmp"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 const (
-	num        = `0|[1-9][0-9]*`
-	preIdent   = `(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)`
-	buildIdent = `[0-9a-zA-Z-]+`
+	number          = `0|[1-9][0-9]*`
+	prereleaseIdent = `(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)`
+	buildIdent      = `[0-9a-zA-Z-]+`
 )
 
-var versionRE = regexp.MustCompile(`^(` + num + `)\.(` + num + `)\.(` + num + `)` +
-	`(?:-(` + preIdent + `(?:\.` + preIdent + `)*))?` +
-	`(?:\+(` + buildIdent + `(?:\.` + buildIdent + `)*))?$`)
+var versionRE = regexp.MustCompile(`^(` + number + `)\.(` + number + `)\.(` + number + `)` +
+	`(?:-(` + prereleaseIdent + `(?:\.` + prereleaseIdent + `)*))?` +
+	`(?:\+` + buildIdent + `(?:\.` + buildIdent + `)*)?$`)
 
-// Version is a parsed version. Numbers are kept as strings, without leading
-// zeros, so that they compare correctly at any size.
+// Version is a parsed version. Numbers are kept as their digits, so they
+// compare correctly at any size.
 type Version struct {
 	Major, Minor, Patch string
-	Prerelease, Build   string
+	Prerelease          []string // the dot-separated identifiers, if any
 }
 
-// Parse parses a strict semver string such as "1.2.3-rc.1+build.5".
+// Parse parses a strict semantic version such as "1.2.3-rc.1+build.5".
 func Parse(s string) (Version, error) {
 	m := versionRE.FindStringSubmatch(s)
 	if m == nil {
-		return Version{}, fmt.Errorf("%q is not a valid semantic version", s)
+		return Version{}, fmt.Errorf("%q is not a semantic version", s)
 	}
-	return Version{Major: m[1], Minor: m[2], Patch: m[3], Prerelease: m[4], Build: m[5]}, nil
+	v := Version{Major: m[1], Minor: m[2], Patch: m[3]}
+	if m[4] != "" {
+		v.Prerelease = strings.Split(m[4], ".")
+	}
+	return v, nil
 }
 
-// Compare returns -1, 0 or +1 by precedence. Build metadata is ignored.
+// Compare orders versions by precedence. Build metadata does not count.
 func Compare(a, b Version) int {
-	if c := compareNumbers(a.Major, b.Major); c != 0 {
+	c := cmp.Or(
+		compareNumbers(a.Major, b.Major),
+		compareNumbers(a.Minor, b.Minor),
+		compareNumbers(a.Patch, b.Patch),
+	)
+	if c != 0 {
 		return c
 	}
-	if c := compareNumbers(a.Minor, b.Minor); c != 0 {
-		return c
+	switch aPre, bPre := len(a.Prerelease) > 0, len(b.Prerelease) > 0; {
+	case aPre && !bPre:
+		return -1 // a prerelease is older than its release
+	case !aPre && bPre:
+		return 1
 	}
-	if c := compareNumbers(a.Patch, b.Patch); c != 0 {
-		return c
-	}
-	switch {
-	case a.Prerelease == b.Prerelease:
-		return 0
-	case a.Prerelease == "":
-		return 1 // a release is newer than its prereleases
-	case b.Prerelease == "":
-		return -1
-	}
-	as, bs := strings.Split(a.Prerelease, "."), strings.Split(b.Prerelease, ".")
-	for i := range min(len(as), len(bs)) {
-		if c := compareIdentifiers(as[i], bs[i]); c != 0 {
-			return c
-		}
-	}
-	return cmp.Compare(len(as), len(bs))
+	return slices.CompareFunc(a.Prerelease, b.Prerelease, compareIdentifiers)
 }
 
-// compareNumbers compares decimal strings without leading zeros.
+// Sort sorts version strings from oldest to newest. Versions of the same
+// precedence are ordered as strings.
+func Sort(versions []string) error {
+	parsed := make(map[string]Version, len(versions))
+	for _, s := range versions {
+		v, err := Parse(s)
+		if err != nil {
+			return err
+		}
+		parsed[s] = v
+	}
+	slices.SortFunc(versions, func(a, b string) int {
+		return cmp.Or(Compare(parsed[a], parsed[b]), strings.Compare(a, b))
+	})
+	return nil
+}
+
+// compareNumbers compares strings of digits without leading zeros.
 func compareNumbers(a, b string) int {
 	return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b))
 }
 
 func isNumber(s string) bool {
-	return strings.Trim(s, "0123456789") == ""
+	return s != "" && strings.Trim(s, "0123456789") == ""
 }
 
 // compareIdentifiers orders prerelease identifiers: numbers by value and

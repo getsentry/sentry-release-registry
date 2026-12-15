@@ -1,0 +1,47 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Headers: sentry-trace, baggage
+
+{
+  "definition": {
+    "integration": "flask",
+    "sdk": "sentry.python",
+    "type": "integration"
+  },
+  "target": {
+    "integration": "flask",
+    "package": {
+      "canonical": "pypi:sentry-sdk",
+      "categories": [
+        "server",
+        "serverless"
+      ],
+      "empty": {},
+      "empty_list": [],
+      "escapes": "tab\tnewline\nbackslash\\ slash/ quote\"",
+      "features": {
+        "crons": {
+          "availability": null
+        },
+        "errors": {
+          "availability": "GA",
+          "available-with-version": "1.0.0"
+        }
+      },
+      "flag": false,
+      "main_docs_url": "https://docs.sentry.io/platforms/python/",
+      "name": "Sentry Python SDK \u2013 \u201cquotes\u201d \u2713 \ud83d\udc0d",
+      "numbers": {
+        "exp": 1e-07,
+        "float": 1.5,
+        "int": 12345678901234567890,
+        "negative": -3,
+        "zero": 0
+      },
+      "package_url": "https://pypi.org/project/sentry-sdk/2.0.0?x=<y>&z=1",
+      "repo_url": "https://github.com/getsentry/sentry-python",
+      "version": "2.0.0"
+    }
+  }
+}
