@@ -1,0 +1,15 @@
+#!/bin/sh
+# Usage: tag-latest BRANCH IMAGE SHA
+# Points IMAGE:latest at IMAGE:SHA when BRANCH is master.
+set -eu
+
+if [ "$#" -ne 3 ]; then
+  printf 'usage: %s BRANCH IMAGE SHA\n' "$0" >&2
+  exit 2
+fi
+
+if [ "$1" != master ]; then
+  exit 0
+fi
+
+exec docker buildx imagetools create --tag "$2:latest" "$2:$3"
