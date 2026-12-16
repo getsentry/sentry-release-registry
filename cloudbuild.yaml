@@ -1,30 +1,38 @@
 steps:
-  # DHI base images ship zstd layers, which Cloud Build's Docker daemon (20.10) can't pull.
-  # Build in a BuildKit container instead, and load the result back into the daemon as gzip.
-  - name: 'gcr.io/cloud-builders/docker'
-    entrypoint: 'bash'
+  # Build with BuildKit through buildx. The classic `docker build` in
+  # gcr.io/cloud-builders/docker:latest (Docker 20.10) cannot unpack the zstd
+  # layers of the DHI base image.
+  - name: 'gcr.io/cloud-builders/docker:29'
     args:
-      - '-c'
-      - |
-        docker buildx create --use --driver docker-container \
-        && docker buildx build \
-          --tag us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:latest \
-          --tag us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:$COMMIT_SHA \
-          --cache-from us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:latest \
-          --build-arg BUILDKIT_INLINE_CACHE=1 \
-          --output type=docker,compression=gzip,force-compression=true \
-          .
+      - buildx
+      - create
+      - --name
+      - release-registry
+      - --driver
+      - docker-container
+      - --driver-opt
+      - image=ghcr.io/getsentry/image-mirror-moby-buildkit:v0.33.1
+      - --use
+      - --bootstrap
 
-  # Only tag "latest" when on master
-  - name: 'gcr.io/cloud-builders/docker'
-    entrypoint: 'bash'
+  - name: 'gcr.io/cloud-builders/docker:29'
     args:
-      - '-c'
-      - |
-        # Only push "latest" tag when building on "master"
-        [ "$BRANCH_NAME" != "master" ] && exit 0
-        docker push us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:latest
+      - buildx
+      - build
+      - --builder
+      - release-registry
+      - --push
+      - --tag
+      - us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:$COMMIT_SHA
+      - --cache-from
+      - type=registry,ref=us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:latest
+      - --cache-to
+      - type=inline
+      - .
 
-images: [
-  'us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image:$COMMIT_SHA',
-]
+  - name: 'gcr.io/cloud-builders/docker:29'
+    entrypoint: bin/tag-latest
+    args:
+      - $BRANCH_NAME
+      - us-central1-docker.pkg.dev/$PROJECT_ID/sentry-release-registry/image
+      - $COMMIT_SHA
