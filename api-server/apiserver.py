@@ -162,6 +162,13 @@ def _normalize_aws_lambda_layer(
     return normalized
 
 
+def _strings(value: object) -> list[str]:
+    """The strings in a JSON list, or none for anything else."""
+    if not isinstance(value, list):
+        return []
+    return [v for v in value if isinstance(v, str)]
+
+
 class Registry(object):
     def __init__(self):
         self.path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -231,7 +238,14 @@ class Registry(object):
                 rv[pkg.canonical] = pkg
         return rv
 
-    def get_sdks(self, strict=False):
+    def get_sdks(self, strict: bool = False) -> dict[str, PackageInfo]:
+        sdks = self._read_sdks(strict)
+        return {
+            sdk_id: self._with_sdk_fields(pkg, sdks) for sdk_id, pkg in sdks.items()
+        }
+
+    def _read_sdks(self, strict: bool = False) -> dict[str, PackageInfo]:
+        """Reads the latest entry of each SDK, as it is on disk."""
         rv = {}
         for link in os.listdir(self._path("sdks")):
             try:
@@ -249,7 +263,7 @@ class Registry(object):
                                     )
                                 )
                         else:
-                            rv[link] = self._with_platforms(pkg)
+                            rv[link] = pkg
             except (IOError, OSError):
                 sentry_sdk.capture_exception()
                 continue
@@ -264,14 +278,51 @@ class Registry(object):
         pkg = self.get_package(canonical, version)
         if pkg is None:
             return None
-        return self._with_platforms(pkg)
+        return self._with_sdk_fields(pkg, self._read_sdks())
 
-    def _with_platforms(self, pkg: PackageInfo) -> PackageInfo:
-        """Returns the package info with `platforms`, empty when it sets up none."""
+    def _with_sdk_fields(
+        self, pkg: PackageInfo, sdks: dict[str, PackageInfo]
+    ) -> PackageInfo:
+        """Returns the package info with `platforms`, empty when it sets up
+        none, and `includes`: every SDK in `sdks`, the latest entries as read
+        by `_read_sdks`, that the package ships.
+
+        A package ships the SDKs in its `includes`, or without that field,
+        the SDKs of the registry packages in its `dependencies`, and in turn
+        everything those ship.
+        """
+        sdk_ids: dict[str, list[str]] = {}
+        for sdk_id, sdk in sdks.items():
+            sdk_ids.setdefault(sdk.canonical, []).append(sdk_id)
+
+        def direct(data: dict[str, object]) -> list[str]:
+            if "includes" in data:
+                return _strings(data["includes"])
+            return [
+                sdk_id
+                for canonical in _strings(data.get("dependencies"))
+                for sdk_id in sdk_ids.get(canonical, [])
+            ]
+
         data = pkg.to_json()
-        if "platforms" in data:
-            return pkg
-        return PackageInfo(self, {**data, "platforms": []})
+        own = set(sdk_ids.get(pkg.canonical, []))
+        includes: set[str] = set()
+        pending = direct(data)
+        while pending:
+            sdk_id = pending.pop()
+            if sdk_id in includes or sdk_id in own:
+                continue
+            includes.add(sdk_id)
+            if sdk_id in sdks:
+                pending.extend(direct(sdks[sdk_id].to_json()))
+        return PackageInfo(
+            self,
+            {
+                **data,
+                "platforms": data.get("platforms", []),
+                "includes": sorted(includes),
+            },
+        )
 
     def get_platforms_without_sdk(self) -> list[str]:
         """Sentry platform IDs that no SDK in this registry sets up."""
