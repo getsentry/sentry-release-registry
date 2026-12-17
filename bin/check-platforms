@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Checks that misc/platforms.json lists exactly the platform IDs Sentry accepts.
+
+Sentry's project creation accepts the IDs in GETTING_STARTED_DOCS_PLATFORMS, so
+an ID missing from Sentry is a typo or a removed platform, and an ID missing
+here is a platform that the registry's consumers would not know about.
+"""
+
+import ast
+import json
+import os
+import sys
+import urllib.request
+
+SENTRY_PLATFORMS_URL = (
+    "https://raw.githubusercontent.com/getsentry/sentry/master/"
+    "src/sentry/models/project.py"
+)
+PLATFORMS_LIST_NAME = "GETTING_STARTED_DOCS_PLATFORMS"
+PLATFORMS_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "misc",
+    "platforms.json",
+)
+
+
+def sentry_platforms(source: str) -> set[str]:
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == PLATFORMS_LIST_NAME
+            for target in node.targets
+        ):
+            value: object = ast.literal_eval(node.value)
+            if isinstance(value, list):
+                return {v for v in value if isinstance(v, str)}
+    raise ValueError(f"{PLATFORMS_LIST_NAME} not found in {SENTRY_PLATFORMS_URL}")
+
+
+def main() -> int:
+    with urllib.request.urlopen(SENTRY_PLATFORMS_URL, timeout=30) as response:
+        expected = sentry_platforms(response.read().decode("utf-8"))
+    with open(PLATFORMS_FILE) as f:
+        listed = set(json.load(f))
+
+    unknown = sorted(listed - expected)
+    missing = sorted(expected - listed)
+    if unknown:
+        print(f"Not Sentry platform IDs: {', '.join(unknown)}", file=sys.stderr)
+    if missing:
+        print(f"Sentry platforms missing here: {', '.join(missing)}", file=sys.stderr)
+    if unknown or missing:
+        print(f"Update {os.path.relpath(PLATFORMS_FILE)} to match.", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

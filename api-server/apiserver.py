@@ -233,6 +233,7 @@ class Registry(object):
 
     def get_sdks(self, strict=False):
         rv = {}
+        platforms = self.get_platforms()
         for link in os.listdir(self._path("sdks")):
             try:
                 with sentry_sdk.start_span(
@@ -249,7 +250,7 @@ class Registry(object):
                                     )
                                 )
                         else:
-                            rv[link] = pkg
+                            rv[link] = self._with_platforms(link, pkg, platforms)
             except (IOError, OSError):
                 sentry_sdk.capture_exception()
                 continue
@@ -259,9 +260,35 @@ class Registry(object):
         try:
             with open(self._path("sdks", sdk_id, "latest.json")) as f:
                 canonical = json.load(f)["canonical"]
-                return self.get_package(canonical, version)
         except MISSING_FILE_ERRORS:
             return None
+        pkg = self.get_package(canonical, version)
+        if pkg is None:
+            return None
+        return self._with_platforms(sdk_id, pkg, self.get_platforms())
+
+    def get_platforms(self) -> dict[str, Optional[str]]:
+        """Maps each Sentry platform ID to the ID of the SDK it sets up."""
+        with open(self._path("misc", "platforms.json")) as f:
+            return json.load(f)
+
+    def _with_platforms(
+        self, sdk_id: str, pkg: PackageInfo, platforms: dict[str, Optional[str]]
+    ) -> PackageInfo:
+        """Adds the Sentry platform IDs that `sdk_id` sets up to its package info."""
+        sdk_platforms = [
+            platform
+            for platform, platform_sdk in platforms.items()
+            if platform_sdk == sdk_id
+        ]
+        return PackageInfo(self, {**pkg.to_json(), "platforms": sdk_platforms})
+
+    def get_platform_summary(self) -> dict[str, dict[str, object]]:
+        sdks = self.get_sdks()
+        return {
+            platform: {"sdk": sdk_id, "latest": sdks.get(sdk_id) if sdk_id else None}
+            for platform, sdk_id in self.get_platforms().items()
+        }
 
     def _read_aws_lambda_layer(self, runtime: str, filename: str):
         with open(self._path("aws-lambda-layers", runtime, filename)) as f:
@@ -576,6 +603,11 @@ def resolve_marketing_slugs(slug):
 def get_sdk_summary():
     strict = request.args.get("strict", "").lower() in TRUTHY_VALUES
     return ApiResponse(registry.get_sdks(strict=strict))
+
+
+@app.route("/platforms")
+def get_platform_summary() -> ApiResponse:
+    return ApiResponse(registry.get_platform_summary())
 
 
 @app.route("/sdks/<sdk_id>/<version>")

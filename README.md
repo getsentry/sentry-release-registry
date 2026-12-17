@@ -22,6 +22,7 @@ to be used by at least:
   releases of
 - `sdks`: Canonical representations of packages that together form an sdk
 - `marketing-slugs`: Short names for sdks the docs would use
+- `misc/platforms.json`: The SDK that sets up each Sentry platform
 
 Some of the information here is maintained as symlinks, so this repo only works
 on unix platforms.
@@ -92,6 +93,17 @@ the SDK version, SDK major, runtime, layer name, compatible lambda runtimes, and
      ```
 
 4. Run `make sync-all-links` to fix up symlinks.
+
+## Platforms
+
+`misc/platforms.json` maps every platform ID that Sentry's project creation
+accepts (`GETTING_STARTED_DOCS_PLATFORMS` in getsentry/sentry) to the ID of the
+SDK that sets it up, or to `null` when no public SDK does. `/platforms` serves
+the map with each SDK's latest release, and each SDK in `/sdks` lists its
+platforms under `platforms`.
+
+`bin/check-platforms` fails when the file and Sentry's list disagree. When
+Sentry adds a platform, or you add the SDK for one, update the file.
 
 ## Adding New Apps
 
