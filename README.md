@@ -22,7 +22,9 @@ to be used by at least:
   releases of
 - `sdks`: Canonical representations of packages that together form an sdk
 - `marketing-slugs`: Short names for sdks the docs would use
-- `misc/platforms.json`: The SDK that sets up each Sentry platform
+- `schemas/sdk-metadata.schema.json`: The metadata an SDK repository keeps
+  about its SDK, which Craft syncs here on release
+- `misc/platforms-without-sdk.json`: Sentry platforms that no SDK here sets up
 
 Some of the information here is maintained as symlinks, so this repo only works
 on unix platforms.
@@ -94,16 +96,60 @@ the SDK version, SDK major, runtime, layer name, compatible lambda runtimes, and
 
 4. Run `make sync-all-links` to fix up symlinks.
 
+## SDK Metadata
+
+An SDK repository owns its SDK's name, docs URLs and platforms. It keeps them
+in a JSON file that matches `schemas/sdk-metadata.schema.json`, and points
+Craft's `registry` target at the file:
+
+```yaml
+targets:
+  - name: registry
+    sdks:
+      pypi:sentry-sdk:
+        metadata: sentry-registry.json
+```
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/getsentry/sentry-release-registry/master/schemas/sdk-metadata.schema.json",
+  "name": "Python",
+  "main_docs_url": "https://docs.sentry.io/platforms/python/",
+  "platforms": ["python", "python-django", "python-fastapi"]
+}
+```
+
+On every release, Craft validates the file against the schema in this
+repository and writes its fields into the new version's entry. A field the
+schema lists but the file leaves out is removed from the entry. Until an SDK
+adopts the file, Craft carries its entry's current values over to each new
+release, and they're edited here.
+
+The tests in `api-server/tests/test_sdk_entries.py` check that every SDK entry
+has the fields Craft writes on release (`canonical`, `version`, `repo_url`),
+that its SDK-owned fields match the schema, and that no platform belongs to two
+SDKs.
+
 ## Platforms
 
-`misc/platforms.json` maps every platform ID that Sentry's project creation
-accepts (`GETTING_STARTED_DOCS_PLATFORMS` in getsentry/sentry) to the ID of the
-SDK that sets it up, or to `null` when no public SDK does. `/platforms` serves
-the map with each SDK's latest release, and each SDK in `/sdks` lists its
-platforms under `platforms`.
+Each SDK entry lists the Sentry platform IDs it sets up under `platforms`, the
+IDs that Sentry's project creation accepts (`GETTING_STARTED_DOCS_PLATFORMS` in
+getsentry/sentry). Platforms that no public SDK sets up are in
+`misc/platforms-without-sdk.json`. `/platforms` maps every platform to its SDK
+and that SDK's latest release, and each SDK in `/sdks` lists its `platforms`.
 
-`bin/check-platforms` fails when the file and Sentry's list disagree. When
-Sentry adds a platform, or you add the SDK for one, update the file.
+`bin/check-platforms` fails when the registry's platforms and Sentry's list
+disagree. When Sentry adds a platform, add it to the SDK that sets it up.
+
+## Scheduled Checks
+
+The `registry health` workflow runs daily:
+
+- `bin/check-docs-urls` fails when an SDK's `main_docs_url` or `api_docs_url`
+  doesn't resolve.
+- `bin/check-sdk-repos` warns about getsentry repositories with the `sdk`
+  topic that have no SDK entry. It only reports, since a new SDK gets its
+  entry on its first release.
 
 ## Adding New Apps
 

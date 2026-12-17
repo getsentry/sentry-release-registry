@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Reports getsentry repositories with the `sdk` topic that have no SDK entry.
+
+An SDK repository gets its entry from Craft's registry target on its first
+release, so a repository without one may not have released yet. This only
+reports, as GitHub Actions warnings, and never fails. Set GITHUB_TOKEN to
+avoid the anonymous rate limit.
+"""
+
+import json
+import os
+import sys
+import urllib.parse
+import urllib.request
+
+from sdk_manifests import iter_sdk_entries
+
+SEARCH_QUERY = "org:getsentry topic:sdk archived:false"
+
+
+def sdk_topic_repos() -> list[str]:
+    """Full names of the getsentry repositories with the `sdk` topic."""
+    headers = {"Accept": "application/vnd.github+json"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    repos: list[str] = []
+    page = 1
+    while True:
+        query = urllib.parse.urlencode(
+            {"q": SEARCH_QUERY, "per_page": 100, "page": page}
+        )
+        request = urllib.request.Request(
+            f"https://api.github.com/search/repositories?{query}", headers=headers
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            data = json.load(response)
+        repos.extend(item["full_name"] for item in data["items"])
+        if len(repos) >= data["total_count"] or not data["items"]:
+            return repos
+        page += 1
+
+
+def main() -> int:
+    listed = {
+        entry["repo_url"].rstrip("/").lower() for _, entry in iter_sdk_entries()
+    }
+    for repo in sorted(sdk_topic_repos()):
+        if f"https://github.com/{repo}".lower() not in listed:
+            print(
+                f"::warning title=SDK repository without a registry entry::{repo} has"
+                " the sdk topic but no entry in sdks/. Add its registry target to"
+                " .craft.yml, or drop the topic if it isn't an SDK."
+            )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

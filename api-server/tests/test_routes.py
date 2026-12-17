@@ -45,9 +45,8 @@ def test_route_sdks_platforms(client: FlaskClient) -> None:
     data = client.get("/sdks").get_json()
 
     assert "python-fastapi" in data["sentry.python"]["platforms"]
-    # Two SDK IDs that share a package keep their own platforms.
-    assert data["sentry.powershell"]["platforms"] == ["powershell"]
-    assert data["sentry.dotnet.powershell"]["platforms"] == []
+    # An SDK that sets up no platform on its own lists none.
+    assert data["sentry.java.okhttp"]["platforms"] == []
 
 
 def test_route_platforms(client: FlaskClient) -> None:
@@ -58,6 +57,8 @@ def test_route_platforms(client: FlaskClient) -> None:
     assert data["python-django"]["sdk"] == "sentry.python"
     assert data["python-django"]["latest"]["canonical"] == "pypi:sentry-sdk"
     assert data["minidump"] == {"sdk": None, "latest": None}
+    # Of two SDK IDs that share a package, the platform names the shorter one.
+    assert data["powershell"]["sdk"] == "sentry.powershell"
 
 
 def test_platforms_name_existing_sdks(client: FlaskClient) -> None:
