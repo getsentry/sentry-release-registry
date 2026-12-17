@@ -1,0 +1,68 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/getsentry/sentry-release-registry/master/schemas/sdk-metadata.schema.json",
+  "title": "Sentry SDK metadata",
+  "description": "Metadata an SDK repository keeps about one of its SDK packages. Craft's registry target copies these fields into the package's release-registry entry on every release, so each field the schema lists is owned by the SDK repository.",
+  "type": "object",
+  "required": ["name", "main_docs_url"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "description": "Human-readable SDK name, such as \"Python\" or \"Next.js\".",
+      "type": "string",
+      "minLength": 1
+    },
+    "main_docs_url": {
+      "description": "The SDK's main page on docs.sentry.io.",
+      "$ref": "#/definitions/url"
+    },
+    "api_docs_url": {
+      "description": "The SDK's API reference.",
+      "$ref": "#/definitions/url"
+    },
+    "platforms": {
+      "description": "Sentry platform IDs this SDK sets up, as Sentry's project creation accepts them (GETTING_STARTED_DOCS_PLATFORMS in getsentry/sentry). Each platform belongs to one SDK.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      }
+    },
+    "categories": {
+      "description": "Kinds of applications the SDK is for, such as \"mobile\".",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "features": {
+      "description": "Sentry products the SDK supports, keyed by product.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["availability", "available-with-version"],
+        "additionalProperties": false,
+        "properties": {
+          "availability": {
+            "type": ["string", "null"]
+          },
+          "available-with-version": {
+            "type": ["string", "null"]
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "url": {
+      "type": "string",
+      "pattern": "^https?://[^\\s]+$"
+    }
+  }
+}

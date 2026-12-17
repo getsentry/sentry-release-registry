@@ -1,0 +1,29 @@
+name: registry health
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs-urls:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      with:
+        persist-credentials: false
+    - name: check that SDK docs URLs resolve
+      run: bin/check-docs-urls
+
+  sdk-repos:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      with:
+        persist-credentials: false
+    - name: report SDK repositories without an entry
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: bin/check-sdk-repos

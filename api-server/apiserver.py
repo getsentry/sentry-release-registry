@@ -233,7 +233,6 @@ class Registry(object):
 
     def get_sdks(self, strict=False):
         rv = {}
-        platforms = self.get_platforms()
         for link in os.listdir(self._path("sdks")):
             try:
                 with sentry_sdk.start_span(
@@ -250,7 +249,7 @@ class Registry(object):
                                     )
                                 )
                         else:
-                            rv[link] = self._with_platforms(link, pkg, platforms)
+                            rv[link] = self._with_platforms(pkg)
             except (IOError, OSError):
                 sentry_sdk.capture_exception()
                 continue
@@ -265,30 +264,34 @@ class Registry(object):
         pkg = self.get_package(canonical, version)
         if pkg is None:
             return None
-        return self._with_platforms(sdk_id, pkg, self.get_platforms())
+        return self._with_platforms(pkg)
 
-    def get_platforms(self) -> dict[str, Optional[str]]:
-        """Maps each Sentry platform ID to the ID of the SDK it sets up."""
-        with open(self._path("misc", "platforms.json")) as f:
+    def _with_platforms(self, pkg: PackageInfo) -> PackageInfo:
+        """Returns the package info with `platforms`, empty when it sets up none."""
+        data = pkg.to_json()
+        if "platforms" in data:
+            return pkg
+        return PackageInfo(self, {**data, "platforms": []})
+
+    def get_platforms_without_sdk(self) -> list[str]:
+        """Sentry platform IDs that no SDK in this registry sets up."""
+        with open(self._path("misc", "platforms-without-sdk.json")) as f:
             return json.load(f)
 
-    def _with_platforms(
-        self, sdk_id: str, pkg: PackageInfo, platforms: dict[str, Optional[str]]
-    ) -> PackageInfo:
-        """Adds the Sentry platform IDs that `sdk_id` sets up to its package info."""
-        sdk_platforms = [
-            platform
-            for platform, platform_sdk in platforms.items()
-            if platform_sdk == sdk_id
-        ]
-        return PackageInfo(self, {**pkg.to_json(), "platforms": sdk_platforms})
-
     def get_platform_summary(self) -> dict[str, dict[str, object]]:
-        sdks = self.get_sdks()
-        return {
-            platform: {"sdk": sdk_id, "latest": sdks.get(sdk_id) if sdk_id else None}
-            for platform, sdk_id in self.get_platforms().items()
+        """Maps each Sentry platform ID to the SDK that sets it up."""
+        summary: dict[str, dict[str, object]] = {
+            platform: {"sdk": None, "latest": None}
+            for platform in self.get_platforms_without_sdk()
         }
+        # SDK IDs that share a package all list its platforms. The platform
+        # goes to the ID with the fewest segments, which is the current one;
+        # longer IDs are kept as aliases.
+        sdks = self.get_sdks()
+        for sdk_id in sorted(sdks, key=lambda i: (i.count("."), i), reverse=True):
+            for platform in sdks[sdk_id].to_json()["platforms"]:
+                summary[platform] = {"sdk": sdk_id, "latest": sdks[sdk_id]}
+        return dict(sorted(summary.items()))
 
     def _read_aws_lambda_layer(self, runtime: str, filename: str):
         with open(self._path("aws-lambda-layers", runtime, filename)) as f:
