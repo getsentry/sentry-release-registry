@@ -32,6 +32,15 @@
         "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
       }
     },
+    "includes": {
+      "description": "Registry SDK IDs that this SDK ships, so a project that uses it needs no separate install of them. Replaces the list derived from the package's dependencies on other registry packages; set it only when that list is wrong, such as for native SDKs bundled outside the package manager, or for a dependency that the setup guide still installs separately.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^sentry\\.[a-z0-9_.-]+$"
+      }
+    },
     "categories": {
       "description": "Kinds of applications the SDK is for, such as \"mobile\".",
       "type": "array",

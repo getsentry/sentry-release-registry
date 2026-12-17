@@ -127,8 +127,9 @@ release, and they're edited here.
 
 The tests in `api-server/tests/test_sdk_entries.py` check that every SDK entry
 has the fields Craft writes on release (`canonical`, `version`, `repo_url`),
-that its SDK-owned fields match the schema, and that no platform belongs to two
-SDKs.
+that its SDK-owned fields match the schema, that no platform belongs to two
+SDKs, and that `dependencies` and `includes` name packages and SDKs in this
+registry.
 
 ## Platforms
 
@@ -140,6 +141,28 @@ and that SDK's latest release, and each SDK in `/sdks` lists its `platforms`.
 
 `bin/check-platforms` fails when the registry's platforms and Sentry's list
 disagree. When Sentry adds a platform, add it to the SDK that sets it up.
+
+## Included SDKs
+
+An SDK that depends on another SDK ships it: `@sentry/sveltekit` depends on
+`@sentry/cloudflare`, so a SvelteKit app on Cloudflare installs only
+`@sentry/sveltekit`. Each SDK in `/sdks`, `/sdks/<id>/<version>` and
+`/platforms` lists the SDK IDs it ships under `includes`, including what those
+ship in turn.
+
+The list comes from two entry fields:
+
+- `dependencies`: the canonical names of the registry packages that the
+  package depends on directly. Optional, peer, test and provided dependencies
+  don't count. Craft's `registry` target reads them from the published package
+  on each release, for packages on npm, Maven Central, NuGet, RubyGems,
+  Packagist and pub.dev.
+- `includes`: SDK IDs that replace the SDKs of `dependencies`. Only set it when
+  they're wrong: for native SDKs bundled outside the package manager (React
+  Native ships sentry-cocoa and sentry-android), or for a dependency that the
+  setup guide still installs on its own (Astro on Cloudflare imports
+  `@sentry/cloudflare` in app code). SDK repositories set it in their metadata
+  file.
 
 ## Scheduled Checks
 

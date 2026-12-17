@@ -61,6 +61,32 @@ def test_route_platforms(client: FlaskClient) -> None:
     assert data["powershell"]["sdk"] == "sentry.powershell"
 
 
+def test_route_sdk_includes(client: FlaskClient) -> None:
+    sdks = client.get("/sdks").get_json()
+
+    # Direct dependencies on other registry packages.
+    assert {"sentry.javascript.cloudflare", "sentry.javascript.node"} <= set(
+        sdks["sentry.javascript.sveltekit"]["includes"]
+    )
+    # Dependencies of dependencies: Sentry.AspNetCore gets Sentry through
+    # Sentry.Extensions.Logging.
+    assert "sentry.dotnet" in sdks["sentry.dotnet.aspnetcore"]["includes"]
+    # An `includes` in the entry replaces its dependencies.
+    assert "sentry.cocoa" in sdks["sentry.javascript.react-native"]["includes"]
+    assert "sentry.javascript.cloudflare" not in sdks["sentry.javascript.astro"]["includes"]
+    assert sdks["sentry.python"]["includes"] == []
+
+    single = client.get("/sdks/sentry.dotnet.aspnetcore/latest").get_json()
+    assert single["includes"] == sdks["sentry.dotnet.aspnetcore"]["includes"]
+
+
+def test_route_platforms_hono_uses_runtime_sdk(client: FlaskClient) -> None:
+    data = client.get("/platforms").get_json()
+
+    assert data["node-hono"]["sdk"] == "sentry.javascript.node"
+    assert "includes" in data["node-hono"]["latest"]
+
+
 def test_platforms_name_existing_sdks(client: FlaskClient) -> None:
     sdks = client.get("/sdks?strict=1").get_json()
     platforms = client.get("/platforms").get_json()
