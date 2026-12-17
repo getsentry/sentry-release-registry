@@ -38,6 +38,38 @@ def test_routes_sdk_single_latest(client):
     assert response.status_code == 200
     data = response.get_json()
     assert data["canonical"] == "pypi:sentry-sdk"
+    assert "python-django" in data["platforms"]
+
+
+def test_route_sdks_platforms(client: FlaskClient) -> None:
+    data = client.get("/sdks").get_json()
+
+    assert "python-fastapi" in data["sentry.python"]["platforms"]
+    # Two SDK IDs that share a package keep their own platforms.
+    assert data["sentry.powershell"]["platforms"] == ["powershell"]
+    assert data["sentry.dotnet.powershell"]["platforms"] == []
+
+
+def test_route_platforms(client: FlaskClient) -> None:
+    response = client.get("/platforms")
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["python-django"]["sdk"] == "sentry.python"
+    assert data["python-django"]["latest"]["canonical"] == "pypi:sentry-sdk"
+    assert data["minidump"] == {"sdk": None, "latest": None}
+
+
+def test_platforms_name_existing_sdks(client: FlaskClient) -> None:
+    sdks = client.get("/sdks?strict=1").get_json()
+    platforms = client.get("/platforms").get_json()
+
+    unknown = {
+        platform: info["sdk"]
+        for platform, info in platforms.items()
+        if info["sdk"] is not None and info["sdk"] not in sdks
+    }
+    assert unknown == {}
 
 
 @pytest.mark.parametrize(
