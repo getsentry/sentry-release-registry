@@ -4,7 +4,7 @@
   "title": "Sentry SDK metadata",
   "description": "Metadata an SDK repository keeps about one of its SDK packages. Craft's registry target copies these fields into the package's release-registry entry on every release, so each field the schema lists is owned by the SDK repository.",
   "type": "object",
-  "required": ["name"],
+  "required": ["name", "main_docs_url"],
   "additionalProperties": false,
   "properties": {
     "$schema": {
@@ -16,7 +16,7 @@
       "minLength": 1
     },
     "main_docs_url": {
-      "description": "The SDK's main page on docs.sentry.io. Leave it out while the SDK has no docs page.",
+      "description": "The SDK's main page on docs.sentry.io.",
       "$ref": "#/definitions/url"
     },
     "api_docs_url": {
