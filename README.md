@@ -98,9 +98,24 @@ the SDK version, SDK major, runtime, layer name, compatible lambda runtimes, and
 
 ## SDK Metadata
 
-An SDK repository owns its SDK's name, docs URLs and platforms. It keeps them
-in a JSON file that matches `schemas/sdk-metadata.schema.json`, and points
-Craft's `registry` target at the file:
+An SDK repository owns its SDK's name, docs URLs and platforms. It sets them in
+the `metadata` option of Craft's `registry` target, with the fields of
+`schemas/sdk-metadata.schema.json`:
+
+```yaml
+targets:
+  - name: registry
+    sdks:
+      npm:@sentry/astro:
+        metadata:
+          platforms:
+            - javascript-astro
+          includes:
+            - sentry.javascript.browser
+            - sentry.javascript.node
+```
+
+Or it keeps the fields in a JSON file and points `metadata` at the file:
 
 ```yaml
 targets:
@@ -119,11 +134,10 @@ targets:
 }
 ```
 
-On every release, Craft validates the file against the schema in this
-repository and writes its fields into the new version's entry. A field the
-schema lists but the file leaves out is removed from the entry. Until an SDK
-adopts the file, Craft carries its entry's current values over to each new
-release, and they're edited here.
+On every release, Craft validates the metadata against the schema in this
+repository and writes its fields into the new version's entry. A field that the
+metadata leaves out keeps its current value in the registry, and is edited here.
+The same goes for every field of an SDK that doesn't set `metadata`.
 
 The tests in `api-server/tests/test_sdk_entries.py` check that every SDK entry
 has the fields Craft writes on release (`canonical`, `version`, `repo_url`),
@@ -161,8 +175,8 @@ The list comes from two entry fields:
   they're wrong: for native SDKs bundled outside the package manager (React
   Native ships sentry-cocoa and sentry-android), or for a dependency that the
   setup guide still installs on its own (Astro on Cloudflare imports
-  `@sentry/cloudflare` in app code). SDK repositories set it in their metadata
-  file.
+  `@sentry/cloudflare` in app code). SDK repositories set it in their
+  metadata.
 
 ## Scheduled Checks
 
